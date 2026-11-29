@@ -10,6 +10,34 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        keys = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                if key in keys:
+                    raise ValueError(f"duplicate configuration key: {key!r}")
+                keys.add(key)
+            except TypeError as exc:
+                raise ValueError("configuration keys must be hashable") from exc
+        return super().construct_mapping(node, deep=deep)
+
+
+def _check_acyclic(value, active=None):
+    if not isinstance(value, (dict, list)):
+        return
+    active = set() if active is None else active
+    if id(value) in active:
+        raise ValueError("configuration must not contain recursive aliases")
+    active.add(id(value))
+    for item in value.values() if isinstance(value, dict) else value:
+        _check_acyclic(item, active)
+    active.remove(id(value))
+
+
 class AttrDict(dict):
     """Dictionary whose keys are also attributes (recursively)."""
 
@@ -52,11 +80,12 @@ def deep_merge(base: dict, update: dict) -> dict:
 
 def read_yaml(path: str | Path) -> dict:
     with open(path, "r", encoding="utf-8") as fh:
-        data = yaml.safe_load(fh)
+        data = yaml.load(fh, Loader=_ConfigLoader)
     if data is None:
         return {}
     if not isinstance(data, dict):
         raise ValueError(f"configuration must contain a YAML mapping: {path}")
+    _check_acyclic(data)
     return data
 
 

@@ -270,6 +270,8 @@ class ClinicalEventTokenizer:
             times = cols["time"][idx]
             ins = np.searchsorted(times, lg["t_lmk"].values.astype(np.float32), side="right")
             n_ev, n_l = len(idx), len(lg)
+            if n_l > self.max_len:
+                raise ValueError("max_len must accommodate every landmark query token")
             drop = max(0, n_ev + n_l - self.max_len)
             n_truncated += drop > 0
             keep_ev = idx[drop:]                                   # oldest events are dropped first

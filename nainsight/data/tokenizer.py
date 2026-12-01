@@ -23,6 +23,7 @@ Per landmark the tokenizer also builds the exposure profile that conditions the 
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from numbers import Integral
 
@@ -87,7 +88,7 @@ class ClinicalEventTokenizer:
         self.concept_vocab.update({c: i + len(SPECIALS) for i, c in enumerate(kept)})
         ing = sorted(set(events["meds"]["ingredient"].astype(str)) & set(INGREDIENTS))
         self.ingredient_vocab = {"[NONE]": 0, "[UNK]": 1, **{c: i + 2 for i, c in enumerate(ing)}}
-        self.scaler, self.dose_cuts = scaler, dose_cuts
+        self.scaler, self.dose_cuts = copy.deepcopy(dict(scaler)), copy.deepcopy(dict(dose_cuts))
         urine = events["io"][events["io"]["concept"].astype(str) == "IO_URINE"]
         if len(urine):
             per_day = urine.groupby([urine["stay_id"], np.floor(urine["t"] / 24.0)])["value"].sum()
@@ -98,13 +99,13 @@ class ClinicalEventTokenizer:
         return self
 
     def state(self) -> dict:
-        return {k: getattr(self, k) for k in ("max_len", "preop_window_h", "value_clip", "dose_levels",
+        return copy.deepcopy({k: getattr(self, k) for k in ("max_len", "preop_window_h", "value_clip", "dose_levels",
                                                "min_concept_count", "concept_vocab", "ingredient_vocab",
-                                               "scaler", "dose_cuts", "urine_ref")}
+                                               "scaler", "dose_cuts", "urine_ref")})
 
     @classmethod
     def from_state(cls, st: dict) -> "ClinicalEventTokenizer":
-        st = dict(st)
+        st = copy.deepcopy(dict(st))
         st["urine_ref"] = tuple(st["urine_ref"])
         st["scaler"] = {k: tuple(v) for k, v in st["scaler"].items()}
         return cls(**st)

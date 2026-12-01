@@ -24,6 +24,7 @@ Per landmark the tokenizer also builds the exposure profile that conditions the 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -61,6 +62,22 @@ class ClinicalEventTokenizer:
     scaler: dict = field(default_factory=dict)
     dose_cuts: dict = field(default_factory=dict)
     urine_ref: tuple = (1500.0, 750.0)
+
+    def __post_init__(self):
+        for name, minimum in (("max_len", 1), ("dose_levels", 1), ("min_concept_count", 0)):
+            value = getattr(self, name)
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or value < minimum:
+                raise ValueError(f"{name} must be an integer of at least {minimum}")
+            setattr(self, name, int(value))
+        for name in ("preop_window_h", "value_clip"):
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            setattr(self, name, value)
+        reference = tuple(map(float, self.urine_ref))
+        if len(reference) != 2 or not np.isfinite(reference).all() or reference[1] <= 0:
+            raise ValueError("urine_ref must contain a finite centre and positive scale")
+        self.urine_ref = reference
 
     # ------------------------------------------------------------------ fitting (training split only)
     def fit(self, events: dict, scaler: dict, dose_cuts: dict) -> "ClinicalEventTokenizer":

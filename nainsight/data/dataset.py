@@ -155,7 +155,15 @@ class LengthBucketSampler(Sampler):
         for name, size in (("batch_size", batch_size), ("mult", mult)):
             if isinstance(size, bool) or not isinstance(size, Integral) or size <= 0:
                 raise ValueError(f"{name} must be a positive integer")
-        self.lengths, self.bs, self.shuffle, self.seed, self.mult, self.epoch = lengths, int(batch_size), shuffle, seed, int(mult), 0
+        lengths = np.asarray(lengths)
+        if (lengths.ndim != 1 or lengths.dtype.kind not in "iuf" or not np.isfinite(lengths).all()
+                or (lengths < 0).any() or (lengths >= 2 ** 63).any()
+                or (lengths != np.floor(lengths)).any()):
+            raise ValueError("lengths must be a finite non-negative integer vector below 2**63")
+        if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, Integral) or seed < 0:
+            raise ValueError("seed must be a non-negative integer")
+        self.lengths = lengths.astype(np.int64, copy=True)
+        self.bs, self.shuffle, self.seed, self.mult, self.epoch = int(batch_size), shuffle, int(seed), int(mult), 0
 
     def __iter__(self):
         rng = np.random.default_rng(self.seed + self.epoch)

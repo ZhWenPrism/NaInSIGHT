@@ -23,7 +23,9 @@ Per landmark the tokenizer also builds the exposure profile that conditions the 
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -62,6 +64,22 @@ class ClinicalEventTokenizer:
     dose_cuts: dict = field(default_factory=dict)
     urine_ref: tuple = (1500.0, 750.0)
 
+    def __post_init__(self):
+        for name, minimum in (("max_len", 1), ("dose_levels", 1), ("min_concept_count", 0)):
+            value = getattr(self, name)
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or value < minimum:
+                raise ValueError(f"{name} must be an integer of at least {minimum}")
+            setattr(self, name, int(value))
+        for name in ("preop_window_h", "value_clip"):
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            setattr(self, name, value)
+        reference = tuple(map(float, self.urine_ref))
+        if len(reference) != 2 or not np.isfinite(reference).all() or reference[1] <= 0:
+            raise ValueError("urine_ref must contain a finite centre and positive scale")
+        self.urine_ref = reference
+
     # ------------------------------------------------------------------ fitting (training split only)
     def fit(self, events: dict, scaler: dict, dose_cuts: dict) -> "ClinicalEventTokenizer":
         counts = pd.concat([events[k]["concept"].astype(str) for k in ("labs", "vitals", "io", "meds")]).value_counts()
@@ -70,22 +88,24 @@ class ClinicalEventTokenizer:
         self.concept_vocab.update({c: i + len(SPECIALS) for i, c in enumerate(kept)})
         ing = sorted(set(events["meds"]["ingredient"].astype(str)) & set(INGREDIENTS))
         self.ingredient_vocab = {"[NONE]": 0, "[UNK]": 1, **{c: i + 2 for i, c in enumerate(ing)}}
-        self.scaler, self.dose_cuts = scaler, dose_cuts
+        self.scaler, self.dose_cuts = copy.deepcopy(dict(scaler)), copy.deepcopy(dict(dose_cuts))
         urine = events["io"][events["io"]["concept"].astype(str) == "IO_URINE"]
         if len(urine):
             per_day = urine.groupby([urine["stay_id"], np.floor(urine["t"] / 24.0)])["value"].sum()
             q1, med, q3 = per_day.quantile([0.25, 0.5, 0.75])
             self.urine_ref = (float(med), float(max((q3 - q1) / 1.349, 100.0)))
+        else:
+            self.urine_ref = (1500.0, 750.0)
         return self
 
     def state(self) -> dict:
-        return {k: getattr(self, k) for k in ("max_len", "preop_window_h", "value_clip", "dose_levels",
+        return copy.deepcopy({k: getattr(self, k) for k in ("max_len", "preop_window_h", "value_clip", "dose_levels",
                                                "min_concept_count", "concept_vocab", "ingredient_vocab",
-                                               "scaler", "dose_cuts", "urine_ref")}
+                                               "scaler", "dose_cuts", "urine_ref")})
 
     @classmethod
     def from_state(cls, st: dict) -> "ClinicalEventTokenizer":
-        st = dict(st)
+        st = copy.deepcopy(dict(st))
         st["urine_ref"] = tuple(st["urine_ref"])
         st["scaler"] = {k: tuple(v) for k, v in st["scaler"].items()}
         return cls(**st)
@@ -208,7 +228,11 @@ class ClinicalEventTokenizer:
     # ------------------------------------------------------------------ encode one split
     def encode(self, stays: pd.DataFrame, events: dict, lmk: pd.DataFrame, static: np.ndarray,
                horizons: list[int]) -> dict:
-        static = np.asarray(static)
+        if not len(stays) or stays["stay_id"].isna().any() or not stays["stay_id"].is_unique:
+            raise ValueError("stays must have non-empty unique identifiers")
+        static = np.asarray(static, dtype=np.float32)
+        if not np.isfinite(static).all():
+            raise ValueError("static inputs must be finite")
         if static.ndim != 2 or static.shape[0] != len(stays):
             raise ValueError("static must be a matrix with one row per stay")
         order = np.argsort(stays["stay_id"].values, kind="stable")
@@ -217,6 +241,8 @@ class ClinicalEventTokenizer:
         ids = stays["stay_id"].values
         start_rel = (-stays.set_index("stay_id")["surgery_duration_h"]).astype(np.float32)
         lmk = lmk[lmk["stay_id"].isin(ids)].sort_values(["stay_id", "t_lmk"]).reset_index(drop=True)
+        if not set(ids).issubset(set(lmk["stay_id"])) or not np.isfinite(lmk["t_lmk"].to_numpy(dtype=float)).all():
+            raise ValueError("every stay requires finite landmark query times")
         tok = self._event_table(events, ids)
         tok = tok[tok["t"] >= tok["stay_id"].map(start_rel) - self.preop_window_h]
         tok = tok[tok["t"] <= tok["stay_id"].map(lmk.groupby("stay_id")["t_lmk"].max()).fillna(-np.inf)]
@@ -251,6 +277,8 @@ class ClinicalEventTokenizer:
             times = cols["time"][idx]
             ins = np.searchsorted(times, lg["t_lmk"].values.astype(np.float32), side="right")
             n_ev, n_l = len(idx), len(lg)
+            if n_l > self.max_len:
+                raise ValueError("max_len must accommodate every landmark query token")
             drop = max(0, n_ev + n_l - self.max_len)
             n_truncated += drop > 0
             keep_ev = idx[drop:]                                   # oldest events are dropped first

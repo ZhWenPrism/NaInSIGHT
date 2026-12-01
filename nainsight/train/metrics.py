@@ -60,6 +60,8 @@ def ordinal_metrics(y: np.ndarray, P: np.ndarray, per_class: bool = False) -> di
         raise ValueError("severity scores must have one row per label and three columns")
     m = np.isfinite(y) & np.isfinite(P).all(axis=1)
     y, P = y[m], P[m]
+    if np.any(P < 0) or np.any(P > 1) or not np.allclose(P.sum(axis=1), 1.0, atol=1e-5):
+        raise ValueError("severity probabilities must be in [0, 1] and sum to one per row")
     if not np.isin(y, (0, 1, 2)).all():
         raise ValueError("severity labels must be 0, 1 or 2")
     y = y.astype(int)

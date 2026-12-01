@@ -93,6 +93,8 @@ class ClinicalEventTokenizer:
             per_day = urine.groupby([urine["stay_id"], np.floor(urine["t"] / 24.0)])["value"].sum()
             q1, med, q3 = per_day.quantile([0.25, 0.5, 0.75])
             self.urine_ref = (float(med), float(max((q3 - q1) / 1.349, 100.0)))
+        else:
+            self.urine_ref = (1500.0, 750.0)
         return self
 
     def state(self) -> dict:

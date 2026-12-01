@@ -227,7 +227,11 @@ class ClinicalEventTokenizer:
     # ------------------------------------------------------------------ encode one split
     def encode(self, stays: pd.DataFrame, events: dict, lmk: pd.DataFrame, static: np.ndarray,
                horizons: list[int]) -> dict:
-        static = np.asarray(static)
+        if not len(stays) or stays["stay_id"].isna().any() or not stays["stay_id"].is_unique:
+            raise ValueError("stays must have non-empty unique identifiers")
+        static = np.asarray(static, dtype=np.float32)
+        if not np.isfinite(static).all():
+            raise ValueError("static inputs must be finite")
         if static.ndim != 2 or static.shape[0] != len(stays):
             raise ValueError("static must be a matrix with one row per stay")
         order = np.argsort(stays["stay_id"].values, kind="stable")
@@ -236,6 +240,8 @@ class ClinicalEventTokenizer:
         ids = stays["stay_id"].values
         start_rel = (-stays.set_index("stay_id")["surgery_duration_h"]).astype(np.float32)
         lmk = lmk[lmk["stay_id"].isin(ids)].sort_values(["stay_id", "t_lmk"]).reset_index(drop=True)
+        if not set(ids).issubset(set(lmk["stay_id"])) or not np.isfinite(lmk["t_lmk"].to_numpy(dtype=float)).all():
+            raise ValueError("every stay requires finite landmark query times")
         tok = self._event_table(events, ids)
         tok = tok[tok["t"] >= tok["stay_id"].map(start_rel) - self.preop_window_h]
         tok = tok[tok["t"] <= tok["stay_id"].map(lmk.groupby("stay_id")["t_lmk"].max()).fillna(-np.inf)]

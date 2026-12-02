@@ -104,7 +104,9 @@ def apply_overrides(cfg: dict, overrides: Iterable[str]) -> dict:
             node = node.setdefault(key, {})
             if not isinstance(node, dict):
                 raise ValueError(f"override cannot traverse a non-mapping value: {item!r}")
-        node[keys[-1]] = yaml.safe_load(raw)
+        value = yaml.load(raw, Loader=_ConfigLoader)
+        _check_acyclic(value)
+        node[keys[-1]] = value
     return cfg
 
 

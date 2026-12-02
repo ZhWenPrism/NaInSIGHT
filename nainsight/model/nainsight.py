@@ -39,12 +39,29 @@ class PriorPack:
                 raise ValueError("n_drug must be a scalar integer within the graph node count")
             if names.ndim != 1 or vec.ndim != 2 or vec.shape[0] != names.size or reliability.shape != names.shape:
                 raise ValueError("prior vectors and reliability must align with graph nodes")
+            if not vec.size or not vec.shape[1]:
+                raise ValueError("prior vectors must have non-empty nodes and feature dimensions")
+            for name, values in (("vectors", vec), ("reliability", reliability)):
+                if (values.dtype.kind not in "biuf" or not np.isfinite(values).all()
+                        or np.any(np.abs(values) > np.finfo(np.float32).max)):
+                    raise ValueError(f"prior {name} must contain finite float32-representable values")
+            if np.any(reliability < 0) or np.any(reliability > 1):
+                raise ValueError("prior reliability must be between zero and one")
             n_drug = int(drug_count)
             n_state = names.size - n_drug
             B, A, lags = pm["B_dev"], pm["A_dev"], pm["dev_lags"]
             if (lags.ndim != 1 or not lags.size or B.ndim != 4 or B.shape[0] != n_drug
                     or B.shape[2:] != (lags.size, n_state) or A.shape != (lags.size, n_state, n_state)):
                 raise ValueError("prior effect arrays must align with graph nodes and development lags")
+            if (lags.dtype.kind not in "iuf" or not np.isfinite(lags).all()
+                    or np.any(lags <= 0) or np.any(lags[1:] <= lags[:-1])):
+                raise ValueError("prior development lags must be finite, positive and strictly increasing")
+            if not B.shape[1]:
+                raise ValueError("prior effect arrays must contain at least one dose level")
+            for values in (B, A):
+                if (values.dtype.kind not in "biuf" or np.isinf(values).any()
+                        or np.any(np.abs(values) > np.finfo(np.float32).max)):
+                    raise ValueError("prior effect values must be float32-representable or missing")
             node_type = np.r_[np.zeros(n_drug), np.ones(n_state)].astype(np.int64)
             return cls(vec, node_type, reliability, B, A, lags)
 

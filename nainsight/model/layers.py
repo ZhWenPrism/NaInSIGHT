@@ -14,7 +14,9 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(d))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.weight
+        values = x.float() if x.dtype in (torch.float16, torch.bfloat16) else x
+        normalised = values * torch.rsqrt(values.pow(2).mean(-1, keepdim=True) + self.eps)
+        return normalised.to(x.dtype) * self.weight
 
 
 class Time2Vec(nn.Module):

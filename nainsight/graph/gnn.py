@@ -13,6 +13,8 @@ The encoder output for every node (unmasked graph, eval mode) is the knowledge p
 from __future__ import annotations
 
 import logging
+from math import isfinite
+from numbers import Integral
 
 import numpy as np
 import torch
@@ -72,8 +74,24 @@ class PretrainHeads(nn.Module):
         return torch.cat([hu, hv, hu * hv], dim=-1)
 
 
+def _check_pretraining_settings(gc: dict) -> None:
+    for name in ("epochs", "hidden", "out_dim", "layers"):
+        value = gc[name]
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
+            raise ValueError(f"graph gnn {name} must be a positive integer")
+    for name in ("lr", "weight_decay", "dropout", "mask_rate"):
+        value = gc[name]
+        if (not isfinite(value) or value < 0 or (name == "lr" and value == 0)
+                or (name in ("dropout", "mask_rate") and value > 1)):
+            raise ValueError(f"graph gnn {name} is outside its finite valid range")
+    weights = [gc["loss_weights"][name] for name in ("recon", "sign", "link")]
+    if any(not isfinite(v) or v < 0 for v in weights) or not any(v > 0 for v in weights):
+        raise ValueError("graph gnn loss weights must be finite, non-negative and include a positive value")
+
+
 def pretrain_graph_prior(graph: dict, cfg: dict, seed: int, device: str = "cpu") -> tuple[np.ndarray, dict, dict]:
     gc = cfg["graph"]["gnn"]
+    _check_pretraining_settings(gc)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     dev = torch.device(device)

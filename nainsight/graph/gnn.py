@@ -89,24 +89,49 @@ def _check_pretraining_settings(gc: dict) -> None:
         raise ValueError("graph gnn loss weights must be finite, non-negative and include a positive value")
 
 
+def _graph_arrays(graph: dict) -> tuple:
+    x, edge_index, edge_attr, edge_type, label = (
+        np.asarray(graph[key]) for key in ("x", "edge_index", "edge_attr", "edge_type", "sign_label"))
+    if x.ndim != 2 or not x.size:
+        raise ValueError("graph x must be a non-empty node-feature matrix")
+    if edge_index.ndim != 2 or edge_index.shape[0] != 2 or edge_index.dtype.kind not in "iu":
+        raise ValueError("graph edge_index must be an integer matrix with two rows")
+    n_edges = edge_index.shape[1]
+    if (np.any(edge_index < 0) or np.any(edge_index >= len(x))
+            or edge_attr.ndim != 2 or edge_attr.shape[0] != n_edges or not edge_attr.shape[1]):
+        raise ValueError("graph edge indices and attributes must align with nodes and edges")
+    if (edge_type.shape != (n_edges,) or edge_type.dtype.kind not in "iu"
+            or not np.isin(edge_type, (0, 1, 2)).all()):
+        raise ValueError("graph edge_type must contain one integer relation code per edge")
+    if (label.shape != (n_edges,) or label.dtype.kind not in "iu"
+            or not np.isin(label[edge_type == 0], (0, 1, 2)).all()):
+        raise ValueError("graph sign_label must contain integer class codes for drug-to-state edges")
+    for name, values in (("x", x), ("edge_attr", edge_attr)):
+        if (values.dtype.kind not in "biuf" or not np.isfinite(values).all()
+                or np.any(np.abs(values) > np.finfo(np.float32).max)):
+            raise ValueError(f"graph {name} must contain finite float32-representable values")
+    return x, edge_index, edge_attr, edge_type, label
+
+
 def pretrain_graph_prior(graph: dict, cfg: dict, seed: int, device: str = "cpu") -> tuple[np.ndarray, dict, dict]:
     gc = cfg["graph"]["gnn"]
     _check_pretraining_settings(gc)
+    node_array, index_array, attr_array, type_array, label_array = _graph_arrays(graph)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     dev = torch.device(device)
-    x = torch.tensor(graph["x"], dtype=torch.float32, device=dev)
-    ei = torch.tensor(graph["edge_index"], dtype=torch.long, device=dev)
-    ea = torch.tensor(graph["edge_attr"], dtype=torch.float32, device=dev)
-    et = torch.tensor(graph["edge_type"], dtype=torch.long, device=dev)
-    lab = torch.tensor(graph["sign_label"], dtype=torch.long, device=dev)
+    x = torch.tensor(node_array, dtype=torch.float32, device=dev)
+    ei = torch.tensor(index_array, dtype=torch.long, device=dev)
+    ea = torch.tensor(attr_array, dtype=torch.float32, device=dev)
+    et = torch.tensor(type_array, dtype=torch.long, device=dev)
+    lab = torch.tensor(label_array, dtype=torch.long, device=dev)
     d_edge = ea.shape[1]
     fwd = torch.nonzero(et == 0).squeeze(-1)                       # drug -> state edges
     if not len(fwd):
         raise ValueError("graph prior pretraining requires at least one drug-to-state edge")
     # index of the reverse (state -> drug) edge of every forward edge
-    pairs = {(int(u), int(v)): i for i, (u, v) in enumerate(graph["edge_index"].T)}
-    rev = torch.tensor([pairs.get((int(graph["edge_index"][1, i]), int(graph["edge_index"][0, i])), -1)
+    pairs = {(int(u), int(v)): i for i, (u, v) in enumerate(index_array.T)}
+    rev = torch.tensor([pairs.get((int(index_array[1, i]), int(index_array[0, i])), -1)
                         for i in fwd.tolist()], dtype=torch.long, device=dev)
 
     enc = GraphPriorEncoder(x.shape[0], x.shape[1], d_edge + 1, gc["hidden"], gc["out_dim"], gc["layers"],

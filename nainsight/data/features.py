@@ -5,6 +5,7 @@ split only and then frozen; validation, temporal-test and external cohorts are t
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from numbers import Integral
@@ -57,6 +58,19 @@ class StaticPreprocessor:
     min_count: int = 20
     stats: dict = field(default_factory=dict)
     columns: list = field(default_factory=list)
+
+    def __post_init__(self):
+        if not isinstance(self.schema, Mapping):
+            raise ValueError("static schema must map non-empty column names to numeric, binary or category")
+        for col, kind in self.schema.items():
+            if (not isinstance(col, str) or not col.strip()
+                    or not isinstance(kind, str) or kind not in {"numeric", "binary", "category"}):
+                raise ValueError("static schema must map non-empty column names to numeric, binary or category")
+        if (isinstance(self.min_count, (bool, np.bool_))
+                or not isinstance(self.min_count, Integral) or self.min_count < 0):
+            raise ValueError("min_count must be a non-negative integer")
+        self.schema = deepcopy(dict(self.schema))
+        self.min_count = int(self.min_count)
 
     def fit(self, df: pd.DataFrame) -> "StaticPreprocessor":
         self.stats = {}

@@ -53,6 +53,8 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
     cut = tuple(float(x) for x in oc["severity_cutpoints"])
     horizons = [int(h) for h in oc["horizons_h"]]
     seg = float(oc.get("segment_h", 24))
+    if not np.isfinite(seg) or seg <= 0:
+        raise ValueError("segment_h must be finite and positive")
     hmax = max(horizons)
     plans = []
     if oc["baseline"]["enabled"]:
@@ -87,7 +89,7 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
                     row[f"risk_{h}"] = np.nan if len(w) == 0 else float((w < thr).any())
                     covered = len(w) > 0
                     if oc.get("nadir_requires_segment_coverage", True):
-                        edges = np.arange(lo_t, hi_t + 1e-9, seg)
+                        edges = np.append(np.arange(lo_t, hi_t, seg), hi_t)
                         for e0, e1 in zip(edges[:-1], edges[1:]):
                             if not ((times > e0) & (times <= e1)).any():
                                 covered = False

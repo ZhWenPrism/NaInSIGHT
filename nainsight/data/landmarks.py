@@ -97,7 +97,15 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
                     row[f"sev_{h}"] = _severity(nadir, cut)
                 rows.append(row)
                 lmk_id += 1
-    lmk = pd.DataFrame(rows)
+    columns = ["stay_id", "lmk_id", "mode", "t_lmk", "gap_h"]
+    columns += [f"{name}_{h}" for h in horizons for name in ("n_na", "risk", "nadir", "sev")]
+    lmk = pd.DataFrame(rows, columns=columns)
+    if lmk.empty:
+        types = {"stay_id": stays["stay_id"].dtype, "lmk_id": "int64", "mode": "object",
+                 "t_lmk": "float64", "gap_h": "float64"}
+        types.update({f"{name}_{h}": ("int64" if name == "n_na" else "float64")
+                      for h in horizons for name in ("n_na", "risk", "nadir", "sev")})
+        lmk = lmk.astype(types)
     return lmk
 
 

@@ -170,11 +170,15 @@ def normalise_doses(df: pd.DataFrame, unit_aliases: dict | None = None, defaults
     keys = pd.concat([keys, table], axis=1)
     out = out.merge(keys, on=["ingredient", "unit_n", "text_n"], how="left")
     value = pd.to_numeric(out["value"], errors="coerce")
-    out["dose_std"] = value * out["factor"]
-    out.loc[~(out["dose_std"] > 0), "dose_std"] = np.nan
+    value = value.where(np.isfinite(value) & (value > 0))
+    out["dose_std"] = (value * out["factor"]).astype(float)
+    out.loc[~(np.isfinite(out["dose_std"]) & (out["dose_std"] > 0)), "dose_std"] = np.nan
     is_fluid = out["na_per_ml"].notna()
     out["volume_ml"] = np.where(out["unit_n"].eq("mL"), value, np.where(is_fluid, out["dose_std"], np.nan))
     out["na_mmol"] = np.where(is_fluid, out["dose_std"] * out["na_per_ml"], np.nan)
     mg = out["dose_std"] * out["dose_unit"].map({"mg": 1.0, "g": 1000.0, "ug": 1e-3}).astype(float)
     out["pred_eq_mg"] = mg * out["pred_eq"]
+    for col in ("volume_ml", "na_mmol", "pred_eq_mg"):
+        out[col] = out[col].astype(float)
+        out[col] = out[col].where(np.isfinite(out[col]))
     return out.drop(columns=["unit_n", "text_n", "factor", "na_per_ml", "pred_eq"])

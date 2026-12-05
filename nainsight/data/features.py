@@ -73,6 +73,15 @@ class StaticPreprocessor:
         self.min_count = int(self.min_count)
 
     def fit(self, df: pd.DataFrame) -> "StaticPreprocessor":
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            raise ValueError("static preprocessing requires non-empty training rows")
+        fitted = type(self)(self.schema, self.min_count)
+        fitted._fit(df)
+        self.schema, self.min_count = fitted.schema, fitted.min_count
+        self.stats, self.columns = fitted.stats, fitted.columns
+        return self
+
+    def _fit(self, df: pd.DataFrame) -> "StaticPreprocessor":
         self.stats = {}
         self.columns = []
         for col, kind in self.schema.items():

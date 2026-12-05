@@ -32,7 +32,8 @@ def preop_hyponatraemia(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.
     start_rel = -s["surgery_duration_h"]                               # surgery start on the clock
     earliest = start_rel - s["preop_stay_days"].clip(lower=0) * 24.0 - float(rule["lookback_days"]) * 24.0
     m = na.join(start_rel.rename("start_rel"), on="stay_id").join(earliest.rename("earliest"), on="stay_id")
-    m = m[(m["t"] < m["start_rel"]) & (m["t"] >= m["earliest"])]
+    m = m[(m["t"] < m["start_rel"]) & (m["t"] >= m["earliest"])].sort_values(
+        ["stay_id", "t"], kind="stable")
     if rule.get("rule", "any") == "last":
         flag = m.groupby("stay_id")["value"].last() < thr
     else:
@@ -61,7 +62,7 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
         plans.append(("rolling", list(np.arange(r["first_h"], r["last_h"] + 1e-9, r["step_h"], dtype=float)),
                       float(r["gap_h"])))
 
-    post = na[na["t"] > 0]
+    post = na[na["t"] > 0].sort_values(["stay_id", "t"], kind="stable")
     by_stay = {sid: (g["t"].values.astype(float), g["value"].values.astype(float))
                for sid, g in post.groupby("stay_id", sort=False)}
     empty = (np.empty(0), np.empty(0))

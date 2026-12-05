@@ -20,7 +20,7 @@ import pandas as pd
 from ..concepts import FLUID_SODIUM_MMOL_PER_L, INGREDIENTS, PREDNISONE_EQUIVALENT
 
 NACL_G_PER_MOL = 58.44
-_N = r"(\d+(?:\.\d+)?)"
+_N = r"(?<![\d.])(\d+(?:\.\d*)?|\.\d+)"
 _MASS = r"(g|mg|ug|mcg|μg)"
 RE_PCT = re.compile(_N + r"\s*%")
 RE_VOL_PER_MASS = re.compile(_N + r"\s*ml\s*[:/]\s*" + _N + r"\s*" + _MASS)          # 10ml:1g

@@ -5,8 +5,10 @@ split only and then frozen; validation, temporal-test and external cohorts are t
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -57,17 +59,39 @@ class StaticPreprocessor:
     stats: dict = field(default_factory=dict)
     columns: list = field(default_factory=list)
 
+    def __post_init__(self):
+        if not isinstance(self.schema, Mapping):
+            raise ValueError("static schema must map non-empty column names to numeric, binary or category")
+        for col, kind in self.schema.items():
+            if (not isinstance(col, str) or not col.strip()
+                    or not isinstance(kind, str) or kind not in {"numeric", "binary", "category"}):
+                raise ValueError("static schema must map non-empty column names to numeric, binary or category")
+        if (isinstance(self.min_count, (bool, np.bool_))
+                or not isinstance(self.min_count, Integral) or self.min_count < 0):
+            raise ValueError("min_count must be a non-negative integer")
+        self.schema = deepcopy(dict(self.schema))
+        self.min_count = int(self.min_count)
+
     def fit(self, df: pd.DataFrame) -> "StaticPreprocessor":
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            raise ValueError("static preprocessing requires non-empty training rows")
+        fitted = type(self)(self.schema, self.min_count)
+        fitted._fit(df)
+        self.schema, self.min_count = fitted.schema, fitted.min_count
+        self.stats, self.columns = fitted.stats, fitted.columns
+        return self
+
+    def _fit(self, df: pd.DataFrame) -> "StaticPreprocessor":
         self.stats = {}
         self.columns = []
         for col, kind in self.schema.items():
             s = df[col]
             if kind == "numeric":
-                v = pd.to_numeric(s, errors="coerce")
+                v = _numeric_values(s)
                 med, scale = robust_center_scale(v)
                 self.stats[col] = {"kind": kind, "median": med, "scale": scale, "has_missing": bool(v.isna().any())}
             elif kind == "binary":
-                self.stats[col] = {"kind": kind, "has_missing": bool(pd.to_numeric(s, errors="coerce").isna().any())}
+                self.stats[col] = {"kind": kind, "has_missing": bool(_numeric_values(s).isna().any())}
             else:
                 vc = s.astype("string").value_counts()
                 self.stats[col] = {"kind": "category", "levels": [str(x) for x in vc[vc >= self.min_count].index]}
@@ -76,23 +100,32 @@ class StaticPreprocessor:
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         out = {}
+
+        def add(name, values):
+            if name in out:
+                raise ValueError(f"static feature names collide: {name}")
+            out[name] = values
+
         for col, st in self.stats.items():
             s = df[col] if col in df else pd.Series(np.nan, index=df.index)
             if st["kind"] == "numeric":
-                v = pd.to_numeric(s, errors="coerce")
-                out[col] = ((v.fillna(st["median"]) - st["median"]) / st["scale"]).clip(-8, 8)
+                v = _numeric_values(s)
+                median, scale = float(st["median"]), float(st["scale"])
+                if not np.isfinite([median, scale]).all() or scale <= 0:
+                    raise ValueError("static numeric statistics require a finite median and positive finite scale")
+                add(col, ((v.fillna(median) - median) / scale).clip(-8, 8))
                 if st["has_missing"]:
-                    out[f"{col}__missing"] = v.isna().astype(float)
+                    add(f"{col}__missing", v.isna().astype(float))
             elif st["kind"] == "binary":
-                v = pd.to_numeric(s, errors="coerce")
-                out[col] = v.fillna(0.0).clip(0, 1)
+                v = _numeric_values(s)
+                add(col, v.fillna(0.0).clip(0, 1))
                 if st["has_missing"]:
-                    out[f"{col}__missing"] = v.isna().astype(float)
+                    add(f"{col}__missing", v.isna().astype(float))
             else:
                 v = s.astype("string")
                 for lvl in st["levels"]:
-                    out[f"{col}={lvl}"] = (v == lvl).fillna(False).astype(float)      # missing -> all-zero one-hot
-                out[f"{col}=other"] = (~v.isin(st["levels"]) & v.notna()).fillna(False).astype(float)
+                    add(f"{col}={lvl}", (v == lvl).fillna(False).astype(float))      # missing -> all-zero one-hot
+                add(f"{col}=other", (~v.isin(st["levels"]) & v.notna()).fillna(False).astype(float))
         frame = pd.DataFrame(out, index=df.index).astype(np.float32)
         if self.columns:
             frame = frame.reindex(columns=self.columns, fill_value=0.0)
@@ -108,12 +141,21 @@ class StaticPreprocessor:
         return cls(**deepcopy({key: st[key] for key in ("schema", "min_count", "stats", "columns")}))
 
 
+def _numeric_values(values: pd.Series) -> pd.Series:
+    result = pd.to_numeric(values, errors="coerce")
+    if result.isin([np.inf, -np.inf]).any():
+        raise ValueError("numeric static values must be finite or missing")
+    return result
+
+
 def robust_center_scale(values: pd.Series) -> tuple[float, float]:
     """(median, IQR / 1.349); falls back to the SD, then to 1, when the IQR is degenerate."""
-    v = pd.to_numeric(values, errors="coerce").dropna()
+    v = _numeric_values(values).dropna()
     if len(v) == 0:
         return 0.0, 1.0
     q1, med, q3 = v.quantile([0.25, 0.5, 0.75])
+    if not np.isfinite(med):
+        raise ValueError("robust preprocessing centre must be finite")
     scale = float(q3 - q1) / 1.349
     if not (np.isfinite(scale) and scale > 0):
         sd = float(v.std()) if len(v) > 1 else float("nan")
@@ -134,10 +176,14 @@ def fit_value_scaler(labs: pd.DataFrame, vitals: pd.DataFrame, io: pd.DataFrame,
 
 def fit_dose_cutpoints(meds: pd.DataFrame, levels: int) -> dict:
     """Within-ingredient quantile cut-points -> dose levels 1..K (0 = dose unknown)."""
+    if isinstance(levels, (bool, np.bool_)) or not isinstance(levels, Integral) or not 1 <= levels <= 127:
+        raise ValueError("dose levels must be an integer between 1 and 127")
     qs = np.linspace(0, 1, levels + 1)[1:-1]
     cuts = {}
     for ing, g in meds.groupby("ingredient", observed=True):
-        d = g["dose_std"].dropna()
+        d = pd.to_numeric(g["dose_std"], errors="raise").dropna()
+        if not np.isfinite(d).all():
+            raise ValueError("dose quantiles require finite values or missing doses")
         d = d[d > 0]
         cuts[str(ing)] = [float(x) for x in np.unique(np.quantile(d, qs))] if len(d) >= levels * 5 else []
     return cuts
@@ -148,9 +194,15 @@ def dose_levels(meds: pd.DataFrame, cuts: dict) -> np.ndarray:
     ing = meds["ingredient"].astype(str).values
     dose = meds["dose_std"].values.astype(float)
     for name in np.unique(ing):
-        sel = (ing == name) & np.isfinite(dose)
-        c = cuts.get(name, [])
-        lvl[sel] = (np.searchsorted(np.asarray(c), dose[sel], side="right") + 1) if c else 1
+        sel = (ing == name) & np.isfinite(dose) & (dose > 0)
+        try:
+            c = np.asarray(cuts.get(name, []), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("dose cut-points must be a finite increasing vector") from exc
+        if (c.ndim != 1 or c.size > 126 or not np.isfinite(c).all()
+                or (c <= 0).any() or (np.diff(c) <= 0).any()):
+            raise ValueError("dose cut-points must be a finite increasing vector of at most 126 positive values")
+        lvl[sel] = np.searchsorted(c, dose[sel], side="right") + 1
     return lvl
 
 

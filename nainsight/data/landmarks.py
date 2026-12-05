@@ -32,7 +32,8 @@ def preop_hyponatraemia(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.
     start_rel = -s["surgery_duration_h"]                               # surgery start on the clock
     earliest = start_rel - s["preop_stay_days"].clip(lower=0) * 24.0 - float(rule["lookback_days"]) * 24.0
     m = na.join(start_rel.rename("start_rel"), on="stay_id").join(earliest.rename("earliest"), on="stay_id")
-    m = m[(m["t"] < m["start_rel"]) & (m["t"] >= m["earliest"])]
+    m = m[(m["t"] < m["start_rel"]) & (m["t"] >= m["earliest"])].sort_values(
+        ["stay_id", "t"], kind="stable")
     if rule.get("rule", "any") == "last":
         flag = m.groupby("stay_id")["value"].last() < thr
     else:
@@ -52,6 +53,8 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
     cut = tuple(float(x) for x in oc["severity_cutpoints"])
     horizons = [int(h) for h in oc["horizons_h"]]
     seg = float(oc.get("segment_h", 24))
+    if not np.isfinite(seg) or seg <= 0:
+        raise ValueError("segment_h must be finite and positive")
     hmax = max(horizons)
     plans = []
     if oc["baseline"]["enabled"]:
@@ -61,7 +64,7 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
         plans.append(("rolling", list(np.arange(r["first_h"], r["last_h"] + 1e-9, r["step_h"], dtype=float)),
                       float(r["gap_h"])))
 
-    post = na[na["t"] > 0]
+    post = na[na["t"] > 0].sort_values(["stay_id", "t"], kind="stable")
     by_stay = {sid: (g["t"].values.astype(float), g["value"].values.astype(float))
                for sid, g in post.groupby("stay_id", sort=False)}
     empty = (np.empty(0), np.empty(0))
@@ -86,7 +89,7 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
                     row[f"risk_{h}"] = np.nan if len(w) == 0 else float((w < thr).any())
                     covered = len(w) > 0
                     if oc.get("nadir_requires_segment_coverage", True):
-                        edges = np.arange(lo_t, hi_t + 1e-9, seg)
+                        edges = np.append(np.arange(lo_t, hi_t, seg), hi_t)
                         for e0, e1 in zip(edges[:-1], edges[1:]):
                             if not ((times > e0) & (times <= e1)).any():
                                 covered = False
@@ -96,7 +99,15 @@ def build_landmarks(stays: pd.DataFrame, na: pd.DataFrame, cfg: dict) -> pd.Data
                     row[f"sev_{h}"] = _severity(nadir, cut)
                 rows.append(row)
                 lmk_id += 1
-    lmk = pd.DataFrame(rows)
+    columns = ["stay_id", "lmk_id", "mode", "t_lmk", "gap_h"]
+    columns += [f"{name}_{h}" for h in horizons for name in ("n_na", "risk", "nadir", "sev")]
+    lmk = pd.DataFrame(rows, columns=columns)
+    if lmk.empty:
+        types = {"stay_id": stays["stay_id"].dtype, "lmk_id": "int64", "mode": "object",
+                 "t_lmk": "float64", "gap_h": "float64"}
+        types.update({f"{name}_{h}": ("int64" if name == "n_na" else "float64")
+                      for h in horizons for name in ("n_na", "risk", "nadir", "sev")})
+        lmk = lmk.astype(types)
     return lmk
 
 

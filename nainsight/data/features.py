@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -134,10 +135,14 @@ def fit_value_scaler(labs: pd.DataFrame, vitals: pd.DataFrame, io: pd.DataFrame,
 
 def fit_dose_cutpoints(meds: pd.DataFrame, levels: int) -> dict:
     """Within-ingredient quantile cut-points -> dose levels 1..K (0 = dose unknown)."""
+    if isinstance(levels, (bool, np.bool_)) or not isinstance(levels, Integral) or not 1 <= levels <= 127:
+        raise ValueError("dose levels must be an integer between 1 and 127")
     qs = np.linspace(0, 1, levels + 1)[1:-1]
     cuts = {}
     for ing, g in meds.groupby("ingredient", observed=True):
-        d = g["dose_std"].dropna()
+        d = pd.to_numeric(g["dose_std"], errors="raise").dropna()
+        if not np.isfinite(d).all():
+            raise ValueError("dose quantiles require finite values or missing doses")
         d = d[d > 0]
         cuts[str(ing)] = [float(x) for x in np.unique(np.quantile(d, qs))] if len(d) >= levels * 5 else []
     return cuts
@@ -148,9 +153,15 @@ def dose_levels(meds: pd.DataFrame, cuts: dict) -> np.ndarray:
     ing = meds["ingredient"].astype(str).values
     dose = meds["dose_std"].values.astype(float)
     for name in np.unique(ing):
-        sel = (ing == name) & np.isfinite(dose)
-        c = cuts.get(name, [])
-        lvl[sel] = (np.searchsorted(np.asarray(c), dose[sel], side="right") + 1) if c else 1
+        sel = (ing == name) & np.isfinite(dose) & (dose > 0)
+        try:
+            c = np.asarray(cuts.get(name, []), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("dose cut-points must be a finite increasing vector") from exc
+        if (c.ndim != 1 or c.size > 126 or not np.isfinite(c).all()
+                or (c <= 0).any() or (np.diff(c) <= 0).any()):
+            raise ValueError("dose cut-points must be a finite increasing vector of at most 126 positive values")
+        lvl[sel] = np.searchsorted(c, dose[sel], side="right") + 1
     return lvl
 
 

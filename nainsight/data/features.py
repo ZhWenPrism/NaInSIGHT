@@ -100,23 +100,29 @@ class StaticPreprocessor:
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         out = {}
+
+        def add(name, values):
+            if name in out:
+                raise ValueError(f"static feature names collide: {name}")
+            out[name] = values
+
         for col, st in self.stats.items():
             s = df[col] if col in df else pd.Series(np.nan, index=df.index)
             if st["kind"] == "numeric":
                 v = pd.to_numeric(s, errors="coerce")
-                out[col] = ((v.fillna(st["median"]) - st["median"]) / st["scale"]).clip(-8, 8)
+                add(col, ((v.fillna(st["median"]) - st["median"]) / st["scale"]).clip(-8, 8))
                 if st["has_missing"]:
-                    out[f"{col}__missing"] = v.isna().astype(float)
+                    add(f"{col}__missing", v.isna().astype(float))
             elif st["kind"] == "binary":
                 v = pd.to_numeric(s, errors="coerce")
-                out[col] = v.fillna(0.0).clip(0, 1)
+                add(col, v.fillna(0.0).clip(0, 1))
                 if st["has_missing"]:
-                    out[f"{col}__missing"] = v.isna().astype(float)
+                    add(f"{col}__missing", v.isna().astype(float))
             else:
                 v = s.astype("string")
                 for lvl in st["levels"]:
-                    out[f"{col}={lvl}"] = (v == lvl).fillna(False).astype(float)      # missing -> all-zero one-hot
-                out[f"{col}=other"] = (~v.isin(st["levels"]) & v.notna()).fillna(False).astype(float)
+                    add(f"{col}={lvl}", (v == lvl).fillna(False).astype(float))      # missing -> all-zero one-hot
+                add(f"{col}=other", (~v.isin(st["levels"]) & v.notna()).fillna(False).astype(float))
         frame = pd.DataFrame(out, index=df.index).astype(np.float32)
         if self.columns:
             frame = frame.reindex(columns=self.columns, fill_value=0.0)

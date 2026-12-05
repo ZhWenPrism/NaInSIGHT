@@ -87,11 +87,11 @@ class StaticPreprocessor:
         for col, kind in self.schema.items():
             s = df[col]
             if kind == "numeric":
-                v = pd.to_numeric(s, errors="coerce")
+                v = _numeric_values(s)
                 med, scale = robust_center_scale(v)
                 self.stats[col] = {"kind": kind, "median": med, "scale": scale, "has_missing": bool(v.isna().any())}
             elif kind == "binary":
-                self.stats[col] = {"kind": kind, "has_missing": bool(pd.to_numeric(s, errors="coerce").isna().any())}
+                self.stats[col] = {"kind": kind, "has_missing": bool(_numeric_values(s).isna().any())}
             else:
                 vc = s.astype("string").value_counts()
                 self.stats[col] = {"kind": "category", "levels": [str(x) for x in vc[vc >= self.min_count].index]}
@@ -109,12 +109,15 @@ class StaticPreprocessor:
         for col, st in self.stats.items():
             s = df[col] if col in df else pd.Series(np.nan, index=df.index)
             if st["kind"] == "numeric":
-                v = pd.to_numeric(s, errors="coerce")
-                add(col, ((v.fillna(st["median"]) - st["median"]) / st["scale"]).clip(-8, 8))
+                v = _numeric_values(s)
+                median, scale = float(st["median"]), float(st["scale"])
+                if not np.isfinite([median, scale]).all() or scale <= 0:
+                    raise ValueError("static numeric statistics require a finite median and positive finite scale")
+                add(col, ((v.fillna(median) - median) / scale).clip(-8, 8))
                 if st["has_missing"]:
                     add(f"{col}__missing", v.isna().astype(float))
             elif st["kind"] == "binary":
-                v = pd.to_numeric(s, errors="coerce")
+                v = _numeric_values(s)
                 add(col, v.fillna(0.0).clip(0, 1))
                 if st["has_missing"]:
                     add(f"{col}__missing", v.isna().astype(float))
@@ -138,12 +141,21 @@ class StaticPreprocessor:
         return cls(**deepcopy({key: st[key] for key in ("schema", "min_count", "stats", "columns")}))
 
 
+def _numeric_values(values: pd.Series) -> pd.Series:
+    result = pd.to_numeric(values, errors="coerce")
+    if result.isin([np.inf, -np.inf]).any():
+        raise ValueError("numeric static values must be finite or missing")
+    return result
+
+
 def robust_center_scale(values: pd.Series) -> tuple[float, float]:
     """(median, IQR / 1.349); falls back to the SD, then to 1, when the IQR is degenerate."""
-    v = pd.to_numeric(values, errors="coerce").dropna()
+    v = _numeric_values(values).dropna()
     if len(v) == 0:
         return 0.0, 1.0
     q1, med, q3 = v.quantile([0.25, 0.5, 0.75])
+    if not np.isfinite(med):
+        raise ValueError("robust preprocessing centre must be finite")
     scale = float(q3 - q1) / 1.349
     if not (np.isfinite(scale) and scale > 0):
         sd = float(v.std()) if len(v) > 1 else float("nan")

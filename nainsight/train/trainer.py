@@ -166,4 +166,5 @@ class Trainer:
         if best_epoch < 0:                                           # no finite validation score: keep last
             save_checkpoint({"model": self.model.state_dict(), "loss": self.loss_fn.state_dict(), "epoch": epoch,
                         "val_score": float("nan")}, self.run_dir / "best.pt")
+            best, best_epoch = float("nan"), epoch
         return {"best_val_score": best, "best_epoch": best_epoch}

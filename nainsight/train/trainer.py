@@ -76,7 +76,7 @@ class Trainer:
     def _scheduler(self, steps_per_epoch: int):
         tc = self.cfg["train"]
         total = max(1, steps_per_epoch * tc["epochs"])
-        warm = max(1, int(tc["warmup_frac"] * total))
+        warm = max(1, int(tc.get("warmup_frac", 0.05) * total))
 
         def factor(step: int) -> float:
             if step < warm:

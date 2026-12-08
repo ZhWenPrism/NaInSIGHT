@@ -94,9 +94,12 @@ class Trainer:
             b = to_device(batch, self.device)
             out = self.model(b)
             loss, parts = self.loss_fn(out, b["targets"])
+            if not torch.isfinite(loss):
+                raise ValueError("training loss must be finite")
             self.opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()), self.grad_clip)
+            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()),
+                                          self.grad_clip, error_if_nonfinite=True)
             self.opt.step()
             sched.step()
             parts["total"] = float(loss.detach())

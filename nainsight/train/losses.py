@@ -26,7 +26,8 @@ class MultiTaskLoss(nn.Module):
             raise ValueError("weighting must be 'uncertainty' or 'fixed'")
         if not self.horizons or self.horizons != sorted(set(self.horizons)):
             raise ValueError("horizons must be non-empty and strictly increasing")
-        self.fixed = fixed_weights or {"risk": 1.0, "severity": 1.0, "nadir": 0.5}
+        self.fixed = ({"risk": 1.0, "severity": 1.0, "nadir": 0.5}
+                      if fixed_weights is None else dict(fixed_weights))
         if weighting == "fixed" and (
                 set(self.fixed) != set(TASKS)
                 or any(not math.isfinite(w) or w < 0 for w in self.fixed.values())):

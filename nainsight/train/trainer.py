@@ -76,7 +76,7 @@ class Trainer:
     def _scheduler(self, steps_per_epoch: int):
         tc = self.cfg["train"]
         total = max(1, steps_per_epoch * tc["epochs"])
-        warm = max(1, int(tc["warmup_frac"] * total))
+        warm = max(1, int(tc.get("warmup_frac", 0.05) * total))
 
         def factor(step: int) -> float:
             if step < warm:
@@ -94,9 +94,12 @@ class Trainer:
             b = to_device(batch, self.device)
             out = self.model(b)
             loss, parts = self.loss_fn(out, b["targets"])
+            if not torch.isfinite(loss):
+                raise ValueError("training loss must be finite")
             self.opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()), self.grad_clip)
+            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()),
+                                          self.grad_clip, error_if_nonfinite=True)
             self.opt.step()
             sched.step()
             parts["total"] = float(loss.detach())
@@ -163,4 +166,5 @@ class Trainer:
         if best_epoch < 0:                                           # no finite validation score: keep last
             save_checkpoint({"model": self.model.state_dict(), "loss": self.loss_fn.state_dict(), "epoch": epoch,
                         "val_score": float("nan")}, self.run_dir / "best.pt")
+            best, best_epoch = float("nan"), epoch
         return {"best_val_score": best, "best_epoch": best_epoch}

@@ -162,9 +162,12 @@ def pretrain_graph_prior(graph: dict, cfg: dict, seed: int, device: str = "cpu")
         loss_link = F.binary_cross_entropy_with_logits(torch.cat([pos, neg]),
                                                        torch.cat([torch.ones_like(pos), torch.zeros_like(neg)]))
         loss = w["recon"] * loss_recon + w["sign"] * loss_sign + w["link"] * loss_link
+        if not torch.isfinite(loss):
+            raise ValueError("graph pretraining loss must be finite")
         opt.zero_grad()
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(list(enc.parameters()) + list(heads.parameters()), 1.0)
+        torch.nn.utils.clip_grad_norm_(list(enc.parameters()) + list(heads.parameters()), 1.0,
+                                       error_if_nonfinite=True)
         opt.step()
         if epoch % 50 == 0 or epoch == int(gc["epochs"]) - 1:
             rec = {"epoch": epoch, "loss": loss.item(), "recon": loss_recon.item(), "sign": loss_sign.item(),

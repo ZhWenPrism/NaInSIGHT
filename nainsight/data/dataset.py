@@ -87,6 +87,8 @@ def validate_pack(pack: dict) -> None:
             raise ValueError(f"{name} must align with lmk_pos")
         if not name.startswith("y_"):
             finite(name, values)
+        if name == "lmk_mode" and (values.ndim != 1 or not np.isin(values, (0, 1)).all()):
+            raise ValueError("lmk_mode must be a vector of baseline (0) or rolling (1) codes")
     if (token_time[tok[landmark_stays] + positions.astype(np.int64, copy=False)] > array("lmk_time")).any():
         raise ValueError("lmk_pos must not select tokens after lmk_time")
 

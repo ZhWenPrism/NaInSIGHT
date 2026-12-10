@@ -48,6 +48,11 @@ class PriorPack:
             if np.any(reliability < 0) or np.any(reliability > 1):
                 raise ValueError("prior reliability must be between zero and one")
             n_drug = int(drug_count)
+            for archive, field, expected in ((vectors, "node_names", names),
+                                             (pm, "drug_nodes", names[:n_drug]),
+                                             (pm, "state_nodes", names[n_drug:])):
+                if field in archive.files and not np.array_equal(archive[field], expected):
+                    raise ValueError(f"prior {field} must match graph node identities and order")
             n_state = names.size - n_drug
             B, A, lags = pm["B_dev"], pm["A_dev"], pm["dev_lags"]
             if (lags.ndim != 1 or not lags.size or B.ndim != 4 or B.shape[0] != n_drug

@@ -28,8 +28,9 @@ def validate_pack(pack: dict) -> None:
         return np.asarray(pack[name])
 
     def finite(name, values):
-        if values.dtype.kind not in "biuf" or not np.isfinite(values).all():
-            raise ValueError(f"{name} must contain finite numeric values")
+        if (values.dtype.kind not in "biuf" or not np.isfinite(values).all()
+                or np.any(np.abs(values) > np.finfo(np.float32).max)):
+            raise ValueError(f"{name} must contain finite float32-representable numeric values")
 
     stays = array("stay_id")
     if stays.ndim != 1:
@@ -73,6 +74,10 @@ def validate_pack(pack: dict) -> None:
     if (landmark_stays.shape != positions.shape or landmark_stays.dtype.kind not in "iu"
             or not np.array_equal(landmark_stays, expected_stays)):
         raise ValueError("lmk_stay must match the stays defined by lmk_offsets")
+    for start, end in zip(tok[:-1], tok[1:]):
+        times = token_time[start:end]
+        if (times[1:] < times[:-1]).any():
+            raise ValueError("tok_time must be non-decreasing within each stay")
     lengths = np.repeat(np.diff(tok), np.diff(lmk))
     if ((positions < 0) | (positions >= lengths)).any():
         raise ValueError("lmk_pos must index a token within its stay")
@@ -83,7 +88,10 @@ def validate_pack(pack: dict) -> None:
             raise ValueError(f"{name} must align with lmk_pos")
         if not name.startswith("y_"):
             finite(name, values)
-
+        if name == "lmk_mode" and (values.ndim != 1 or not np.isin(values, (0, 1)).all()):
+            raise ValueError("lmk_mode must be a vector of baseline (0) or rolling (1) codes")
+    if (token_time[tok[landmark_stays] + positions.astype(np.int64, copy=False)] > array("lmk_time")).any():
+        raise ValueError("lmk_pos must not select tokens after lmk_time")
 
 
 def target_keys(pack: dict) -> list[str]:
@@ -138,12 +146,12 @@ class Collator:
         out["lmk_index"] = torch.from_numpy(rows.astype(np.int64))
         out["lmk_batch"] = torch.from_numpy(np.concatenate(lmk_batch).astype(np.int64))
         out["lmk_pos"] = torch.from_numpy(p["lmk_pos"][rows].astype(np.int64))
-        out["lmk_time"] = torch.from_numpy(p["lmk_time"][rows])
+        out["lmk_time"] = torch.from_numpy(p["lmk_time"][rows].astype(np.float32))
         out["lmk_mode"] = torch.from_numpy(p["lmk_mode"][rows].astype(np.int64))
-        out["lmk_na_last"] = torch.from_numpy(p["lmk_na_last"][rows])
+        out["lmk_na_last"] = torch.from_numpy(p["lmk_na_last"][rows].astype(np.float32))
         out["lmk_na_mask"] = torch.from_numpy(p["lmk_na_mask"][rows].astype(np.float32))
-        out["node_feat"] = torch.from_numpy(p["node_feat"][rows])
-        out["static"] = torch.from_numpy(p["static"][idx])
+        out["node_feat"] = torch.from_numpy(p["node_feat"][rows].astype(np.float32))
+        out["static"] = torch.from_numpy(p["static"][idx].astype(np.float32))
         out["targets"] = {k: torch.from_numpy(p[f"y_{k}"][rows]) for k in self.targets}
         return out
 

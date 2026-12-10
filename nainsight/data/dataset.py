@@ -28,8 +28,9 @@ def validate_pack(pack: dict) -> None:
         return np.asarray(pack[name])
 
     def finite(name, values):
-        if values.dtype.kind not in "biuf" or not np.isfinite(values).all():
-            raise ValueError(f"{name} must contain finite numeric values")
+        if (values.dtype.kind not in "biuf" or not np.isfinite(values).all()
+                or np.any(np.abs(values) > np.finfo(np.float32).max)):
+            raise ValueError(f"{name} must contain finite float32-representable numeric values")
 
     stays = array("stay_id")
     if stays.ndim != 1:
@@ -145,12 +146,12 @@ class Collator:
         out["lmk_index"] = torch.from_numpy(rows.astype(np.int64))
         out["lmk_batch"] = torch.from_numpy(np.concatenate(lmk_batch).astype(np.int64))
         out["lmk_pos"] = torch.from_numpy(p["lmk_pos"][rows].astype(np.int64))
-        out["lmk_time"] = torch.from_numpy(p["lmk_time"][rows])
+        out["lmk_time"] = torch.from_numpy(p["lmk_time"][rows].astype(np.float32))
         out["lmk_mode"] = torch.from_numpy(p["lmk_mode"][rows].astype(np.int64))
-        out["lmk_na_last"] = torch.from_numpy(p["lmk_na_last"][rows])
+        out["lmk_na_last"] = torch.from_numpy(p["lmk_na_last"][rows].astype(np.float32))
         out["lmk_na_mask"] = torch.from_numpy(p["lmk_na_mask"][rows].astype(np.float32))
-        out["node_feat"] = torch.from_numpy(p["node_feat"][rows])
-        out["static"] = torch.from_numpy(p["static"][idx])
+        out["node_feat"] = torch.from_numpy(p["node_feat"][rows].astype(np.float32))
+        out["static"] = torch.from_numpy(p["static"][idx].astype(np.float32))
         out["targets"] = {k: torch.from_numpy(p[f"y_{k}"][rows]) for k in self.targets}
         return out
 

@@ -73,6 +73,10 @@ def validate_pack(pack: dict) -> None:
     if (landmark_stays.shape != positions.shape or landmark_stays.dtype.kind not in "iu"
             or not np.array_equal(landmark_stays, expected_stays)):
         raise ValueError("lmk_stay must match the stays defined by lmk_offsets")
+    for start, end in zip(tok[:-1], tok[1:]):
+        times = token_time[start:end]
+        if (times[1:] < times[:-1]).any():
+            raise ValueError("tok_time must be non-decreasing within each stay")
     lengths = np.repeat(np.diff(tok), np.diff(lmk))
     if ((positions < 0) | (positions >= lengths)).any():
         raise ValueError("lmk_pos must index a token within its stay")
@@ -83,7 +87,8 @@ def validate_pack(pack: dict) -> None:
             raise ValueError(f"{name} must align with lmk_pos")
         if not name.startswith("y_"):
             finite(name, values)
-
+    if (token_time[tok[landmark_stays] + positions.astype(np.int64, copy=False)] > array("lmk_time")).any():
+        raise ValueError("lmk_pos must not select tokens after lmk_time")
 
 
 def target_keys(pack: dict) -> list[str]:

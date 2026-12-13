@@ -105,6 +105,7 @@ def anchor_panel(stays: pd.DataFrame, labs: pd.DataFrame, drugs: pd.DataFrame, i
 
     # ---------------------------------------------------------------- baselines and outcomes (laboratory)
     labs = labs.assign(state=labs["concept"].map(STATE_OF_CONCEPT)).dropna(subset=["state"])
+    new = {f"b__{state}": np.full(len(panel), np.nan) for state in STATE_NODES}
     tol_min, tol_frac = float(g["outcome_tolerance"]["min_h"]), float(g["outcome_tolerance"]["frac"])
     for s, ls in labs.groupby("state"):
         ls = (ls[["icu_id", "t", "value"]].assign(icu_id=lambda x: x["icu_id"].astype(int))
@@ -210,4 +211,7 @@ def fit_effects(panel: pd.DataFrame, cfg: dict, stage: str, seed: int) -> pd.Dat
                                  "lag_h": tau, "beta": full_b[j], "se": full_se[j], "n_exposed": len(y),
                                  "n_rows": len(y), "n_clusters": G})
             LOG.info("[%s] %s tau=%dh: rows=%d clusters=%d", stage, s, tau, len(y), G)
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows, columns=["stage", "src_type", "src", "level", "dst", "lag_h",
+                                         "beta", "se", "n_exposed", "n_rows", "n_clusters"])
+    return result.astype({"level": "int64", "lag_h": "int64", "beta": "float64", "se": "float64",
+                          "n_exposed": "int64", "n_rows": "int64", "n_clusters": "int64"})

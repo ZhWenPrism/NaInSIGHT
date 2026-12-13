@@ -77,6 +77,10 @@ def reference_stays(ref: dict, cfg: dict) -> pd.DataFrame:
 def _to_stay_time(events: pd.DataFrame, stays: pd.DataFrame, key: str, time_col: str, pad_h: float) -> pd.DataFrame:
     m = events.merge(stays[[key, "icu_id", "in_time", "out_time"]] if key != "icu_id"
                      else stays[["icu_id", "in_time", "out_time"]], on=key, how="inner")
+    if m.empty:
+        m["t"] = pd.Series(index=m.index, dtype=np.float32)
+        return m.drop(columns=[c for c in ("in_time", "out_time", time_col) if c in m])
+    m[time_col] = to_datetime(m[time_col])
     m = m[(m[time_col] >= m["in_time"] - pd.Timedelta(hours=pad_h)) & (m[time_col] <= m["out_time"] + pd.Timedelta(hours=pad_h))]
     m["t"] = ((m[time_col] - m["in_time"]).dt.total_seconds() / 3600.0).astype(np.float32)
     return m.drop(columns=[c for c in ("in_time", "out_time", time_col) if c in m])
@@ -98,7 +102,7 @@ def reference_labs(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
                                    "time": to_datetime(ch["time"]).values,
                                    "concept": to_numeric(ch["item"]).map(item_map).values,
                                    "value": to_numeric(ch["value"]).values}))
-    labs = pd.concat(parts, ignore_index=True).dropna()
+    labs = pd.concat(parts, ignore_index=True).dropna() if parts else pd.DataFrame(columns=["hadm_id", "time", "concept", "value"])
     labs = _to_stay_time(labs, stays.assign(hadm_id=stays["hadm_id"].astype(int)), "hadm_id", "time", pad)
     return labs[["icu_id", "t", "concept", "value"]].sort_values(["icu_id", "t"]).reset_index(drop=True)
 
@@ -133,7 +137,8 @@ def reference_drugs(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
                                    "time": to_datetime(ch["time"]).values,
                                    "ingredient": ch["ingredient"].astype(str).values,
                                    "text": ch["medication"].astype(str).values}))
-    drugs = pd.concat(parts, ignore_index=True).dropna(subset=["time"])
+    drugs = (pd.concat(parts, ignore_index=True).dropna(subset=["time"]) if parts
+             else pd.DataFrame(columns=["hadm_id", "admin_key", "time", "ingredient", "text"]))
     if "med_detail" in ref["tables"]:
         keys = set(drugs["admin_key"])
         det = []
@@ -177,11 +182,16 @@ def reference_infusions(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFra
                                    "start": to_datetime(ch["start"]).values, "end": to_datetime(ch["end"]).values,
                                    "ingredient": ingredient.values, "dose_std": dose, "volume_ml": volume,
                                    "na_mmol": na_mmol}))
-    inf = pd.concat(parts, ignore_index=True).dropna(subset=["start", "end", "dose_std"])
+    inf = (pd.concat(parts, ignore_index=True).dropna(subset=["start", "end", "dose_std"]) if parts
+           else pd.DataFrame(columns=["icu_id", "start", "end", "ingredient", "dose_std", "volume_ml", "na_mmol"]))
+    inf["start"], inf["end"] = to_datetime(inf["start"]), to_datetime(inf["end"])
     inf = inf[(inf["dose_std"] > 0) & (inf["end"] >= inf["start"])]
     inf["concept"] = inf["ingredient"].map(lambda i: INGREDIENTS[i][0])
     st = stays[["icu_id", "in_time"]].assign(icu_id=stays["icu_id"].astype(int))
     inf = inf.merge(st, on="icu_id")
+    if inf.empty:
+        return pd.DataFrame(columns=["icu_id", "t_start", "t_end", "ingredient", "concept",
+                                     "dose_std", "volume_ml", "na_mmol"])
     inf["t_start"] = ((inf["start"] - inf["in_time"]).dt.total_seconds() / 3600.0).astype(np.float32)
     inf["t_end"] = ((inf["end"] - inf["in_time"]).dt.total_seconds() / 3600.0).astype(np.float32)
     return inf[["icu_id", "t_start", "t_end", "ingredient", "concept", "dose_std", "volume_ml", "na_mmol"]]
@@ -196,7 +206,7 @@ def reference_urine(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if len(ch):
             parts.append(pd.DataFrame({"icu_id": _ids(ch["icu_key"]).astype(int).values,
                                        "time": to_datetime(ch["time"]).values, "value": to_numeric(ch["value"]).values}))
-    u = pd.concat(parts, ignore_index=True).dropna()
+    u = pd.concat(parts, ignore_index=True).dropna() if parts else pd.DataFrame(columns=["icu_id", "time", "value"])
     u = u[(u["value"] >= 0) & (u["value"] <= 5000)]
     u = _to_stay_time(u, stays.assign(icu_id=stays["icu_id"].astype(int)), "icu_id", "time", 0.0)
     return u[["icu_id", "t", "value"]].sort_values(["icu_id", "t"]).reset_index(drop=True)

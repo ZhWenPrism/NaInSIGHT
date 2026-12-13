@@ -9,9 +9,11 @@ canonical field names, so the same extraction code serves every site:
 """
 from __future__ import annotations
 
+import csv
 import glob
 import os
 import re
+from collections import Counter
 from numbers import Integral
 from pathlib import Path
 from typing import Iterator, Sequence
@@ -60,6 +62,16 @@ def iter_source(spec: dict, fields: Sequence[str] | None = None, root: str | Pat
 
     for path in source_files(spec, root):
         if fmt in ("csv", "csv_headerless"):
+            if fmt == "csv":
+                from pandas.io.common import get_handle
+
+                with get_handle(path, "r", encoding=encoding, compression="infer") as handles:
+                    header = next(csv.reader(handles.handle), [])
+                if header:
+                    header[0] = header[0].removeprefix("﻿")
+                duplicates = [name for name, count in Counter(header).items() if count > 1]
+                if duplicates:
+                    raise ValueError(f"duplicate CSV columns: {duplicates}")
             with pd.read_csv(path, header=None if fmt == "csv_headerless" else "infer",
                              usecols=unique_src, dtype=str, encoding=encoding, chunksize=chunksize,
                              low_memory=False, on_bad_lines="skip", keep_default_na=False, na_values=[""]) as reader:

@@ -105,6 +105,7 @@ def anchor_panel(stays: pd.DataFrame, labs: pd.DataFrame, drugs: pd.DataFrame, i
 
     # ---------------------------------------------------------------- baselines and outcomes (laboratory)
     labs = labs.assign(state=labs["concept"].map(STATE_OF_CONCEPT)).dropna(subset=["state"])
+    new = {f"b__{state}": np.full(len(panel), np.nan) for state in STATE_NODES}
     tol_min, tol_frac = float(g["outcome_tolerance"]["min_h"]), float(g["outcome_tolerance"]["frac"])
     for s, ls in labs.groupby("state"):
         ls = (ls[["icu_id", "t", "value"]].assign(icu_id=lambda x: x["icu_id"].astype(int))

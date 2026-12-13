@@ -32,7 +32,8 @@ def main() -> None:
     log = get_logger("reference", out / "build_reference_graph.log")
     cache = out / "extracts"
     cache.mkdir(exist_ok=True)
-    if args.reuse_extracts and (cache / "stays.parquet").exists():
+    cache_names = ("stays", "labs", "drugs", "infusions", "urine")
+    if args.reuse_extracts and all((cache / f"{name}.parquet").is_file() for name in cache_names):
         stays, labs, drugs, inf, urine = (pd.read_parquet(cache / f"{n}.parquet")
                                           for n in ("stays", "labs", "drugs", "infusions", "urine"))
     else:

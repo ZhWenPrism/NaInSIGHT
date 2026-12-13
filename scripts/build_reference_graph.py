@@ -16,7 +16,7 @@ from nainsight.graph.effects import anchor_panel, fit_effects
 from nainsight.graph.reference import (reference_drugs, reference_infusions, reference_labs, reference_stays,
                                       reference_urine)
 from nainsight.graph.transfer import convert_units, prior_matrices, shrink_subpopulation
-from nainsight.utils import environment_report, get_logger, save_json, seed_everything, timer
+from nainsight.utils import save_npz, environment_report, get_logger, save_json, seed_everything, timer
 from nainsight.workspace import common_parser, load_run_context
 
 
@@ -66,9 +66,9 @@ def main() -> None:
     pd.concat([eff_all, eff_sub], ignore_index=True).to_parquet(out / "effects_by_stage.parquet")
     eff.to_parquet(out / "effects_transferred.parquet")
     pri = prior_matrices(eff, cfg)
-    np.savez(out / "prior_matrices.npz", **pri)
+    save_npz(out / "prior_matrices.npz", **pri)
     graph = build_graph(pri, meta)
-    np.savez(out / "graph.npz", **graph)
+    save_npz(out / "graph.npz", **graph)
     save_json({"meta": meta, "n_edges": int(graph["edge_index"].shape[1]),
                "environment": environment_report()}, out / "reference_graph_meta.json")
     drug_sodium = eff[(eff["src_type"] == "drug") & (eff["dst"] == "NA") & (eff["lag_h"] == 24)]

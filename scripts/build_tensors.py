@@ -12,7 +12,7 @@ import pandas as pd
 
 from nainsight.data.features import StaticPreprocessor, fit_dose_cutpoints, fit_value_scaler, preop_summaries
 from nainsight.data.tokenizer import ClinicalEventTokenizer
-from nainsight.utils import environment_report, get_logger, load_json, save_json
+from nainsight.utils import save_npz, environment_report, get_logger, load_json, save_json
 from nainsight.workspace import common_parser, load_run_context
 
 EVENT_KINDS = ("labs", "vitals", "io", "meds")
@@ -65,7 +65,7 @@ def main() -> None:
         stays = cohort[cohort["split"] == split].sort_values("stay_id")
         rows = frame[frame["stay_id"].isin(stays["stay_id"])].sort_values("stay_id")
         pack = tok.encode(stays, events, lmk, static.transform(rows).values, horizons)
-        np.savez(ws.tensors / f"{args.site}_{split}.npz", **pack)
+        save_npz(ws.tensors / f"{args.site}_{split}.npz", **pack)
         log.info("%s/%s: %d admissions, %d landmarks, %d tokens (truncated sequences: %d)", args.site, split,
                  len(pack["stay_id"]), len(pack["lmk_time"]), len(pack["tok_concept"]), int(pack["n_truncated"]))
 

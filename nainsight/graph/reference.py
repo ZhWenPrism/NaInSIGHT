@@ -99,7 +99,7 @@ def reference_labs(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if ch.empty:
             continue
         parts.append(pd.DataFrame({"hadm_id": _ids(ch["hadm_key"]).astype(int).values,
-                                   "time": to_datetime(ch["time"]).values,
+                                   "time": to_datetime(ch["time"]).array,
                                    "concept": to_numeric(ch["item"]).map(item_map).values,
                                    "value": to_numeric(ch["value"]).values}))
     labs = pd.concat(parts, ignore_index=True).dropna() if parts else pd.DataFrame(columns=["hadm_id", "time", "concept", "value"])
@@ -134,7 +134,7 @@ def reference_drugs(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         ch = ch.assign(ingredient=ing).dropna(subset=["ingredient"])
         parts.append(pd.DataFrame({"hadm_id": _ids(ch["hadm_key"]).astype(int).values,
                                    "admin_key": ch["admin_key"].astype(str).values,
-                                   "time": to_datetime(ch["time"]).values,
+                                   "time": to_datetime(ch["time"]).array,
                                    "ingredient": ch["ingredient"].astype(str).values,
                                    "text": ch["medication"].astype(str).values}))
     drugs = (pd.concat(parts, ignore_index=True).dropna(subset=["time"]) if parts
@@ -179,7 +179,7 @@ def reference_infusions(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFra
         na_pct = spec.map(lambda s: float(s.get("na_pct", np.nan)))
         na_mmol = np.where(na_pct.notna(), amount * na_pct * 10.0 / 58.44, np.nan)
         parts.append(pd.DataFrame({"icu_id": _ids(ch["icu_key"]).astype(int).values,
-                                   "start": to_datetime(ch["start"]).values, "end": to_datetime(ch["end"]).values,
+                                   "start": to_datetime(ch["start"]).array, "end": to_datetime(ch["end"]).array,
                                    "ingredient": ingredient.values, "dose_std": dose, "volume_ml": volume,
                                    "na_mmol": na_mmol}))
     inf = (pd.concat(parts, ignore_index=True).dropna(subset=["start", "end", "dose_std"]) if parts
@@ -205,7 +205,7 @@ def reference_urine(ref: dict, stays: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         ch = ch[to_numeric(ch["item"]).isin(items) & _ids(ch["icu_key"]).isin(icu_ids)]
         if len(ch):
             parts.append(pd.DataFrame({"icu_id": _ids(ch["icu_key"]).astype(int).values,
-                                       "time": to_datetime(ch["time"]).values, "value": to_numeric(ch["value"]).values}))
+                                       "time": to_datetime(ch["time"]).array, "value": to_numeric(ch["value"]).values}))
     u = pd.concat(parts, ignore_index=True).dropna() if parts else pd.DataFrame(columns=["icu_id", "time", "value"])
     u = u[(u["value"] >= 0) & (u["value"] <= 5000)]
     u = _to_stay_time(u, stays.assign(icu_id=stays["icu_id"].astype(int)), "icu_id", "time", 0.0)

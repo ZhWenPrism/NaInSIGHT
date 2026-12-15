@@ -210,6 +210,10 @@ def fit_effects(panel: pd.DataFrame, cfg: dict, stage: str, seed: int) -> pd.Dat
                 LOG.warning("[%s] %s tau=%dh: only %d usable anchors, skipped", stage, s, tau, len(idx))
                 continue
             X, y, order = _demean(Xall[idx], y_all[idx], panel["icu_id"].values[idx])
+            if len(y) < 200:
+                LOG.warning("[%s] %s tau=%dh: only %d usable anchors after within-stay filtering, skipped",
+                            stage, s, tau, len(y))
+                continue
             live = X.std(axis=0) > 0
             Xl = X[:, live]
             xtx = Xl.T @ Xl + float(g["ridge"]) * len(y) * np.eye(Xl.shape[1])
@@ -223,7 +227,7 @@ def fit_effects(panel: pd.DataFrame, cfg: dict, stage: str, seed: int) -> pd.Dat
             se = np.sqrt(np.clip(np.diag(V), 0, None))
             full_b, full_se = np.full(len(names), np.nan), np.full(len(names), np.nan)
             full_b[live], full_se[live] = beta, se
-            n_exp = (Xall[idx][:, : len(xcols)] > 0).sum(axis=0)
+            n_exp = (Xall[idx][order, : len(xcols)] > 0).sum(axis=0)
             for j, name in enumerate(names):
                 kind, *rest = name.split("__")
                 if kind == "m":

@@ -10,10 +10,13 @@ Output: prior matrices B[drug, level, lag, state] and A[lag, state_dst, state_sr
 """
 from __future__ import annotations
 
+from numbers import Real
+
 import numpy as np
 import pandas as pd
 
 from ..concepts import DRUG_NODES, STATE_NODES
+from .config import effect_grid, hour_grid
 
 KEY = ["src_type", "src", "level", "dst", "lag_h"]
 
@@ -41,11 +44,28 @@ def shrink_subpopulation(eff_all: pd.DataFrame, eff_sub: pd.DataFrame) -> pd.Dat
 
 
 def convert_units(eff: pd.DataFrame, factors: dict) -> pd.DataFrame:
-    """Delta Y of state ``dst`` is expressed in development units (multiplicative unit factors)."""
+    """Express outcome effects and their uncertainty in development units."""
+    def factor_for(state):
+        raw = factors.get(state, 1.0)
+        try:
+            factor = float(raw)
+        except (TypeError, ValueError) as error:
+            raise ValueError("unit factors must be positive finite numbers") from error
+        if isinstance(raw, (bool, np.bool_)) or not np.isfinite(factor) or factor <= 0:
+            raise ValueError("unit factors must be positive finite numbers")
+        return factor
+
     out = eff.copy()
-    f = out["dst"].map(lambda s: float(factors.get(s, 1.0)))
-    for c in [c for c in out.columns if c.startswith("beta") or c.startswith("se")]:
-        out[c] = out[c] * f
+    factors_by_row = out["dst"].map(factor_for).astype(float)
+    columns = [name for name in out if name in ("beta", "se") or name.startswith(("beta_", "se_"))]
+    with np.errstate(over="ignore", invalid="ignore"):
+        for name in columns:
+            out[name] = out[name] * factors_by_row
+        if "tau2" in out:
+            out["tau2"] = out["tau2"] * factors_by_row * factors_by_row
+    for name in columns + (["tau2"] if "tau2" in out else []):
+        if (np.isfinite(eff[name]) & ~np.isfinite(out[name])).any():
+            raise ValueError("unit conversion must preserve finite effect values")
     return out
 
 
@@ -73,13 +93,19 @@ def interpolate_lags(values: np.ndarray, ref_lags: list, dev_lags: list) -> np.n
     return out
 
 
+def _effect_level(value, minimum, maximum):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
+            or not np.isfinite(value) or value != int(value) or not minimum <= value <= maximum):
+        raise ValueError(f"effect levels must be integral codes in [{minimum}, {maximum}]")
+    return int(value)
+
+
 def prior_matrices(eff: pd.DataFrame, cfg: dict) -> dict:
     if eff.duplicated(KEY).any():
         raise ValueError("effect rows must be unique by source type, source, level, destination and lag")
     g = cfg["graph"]
-    K = int(g["dose_levels"])
-    ref_lags = [int(x) for x in g["lags_h"]]
-    dev_lags = [int(x) for x in g["dev_lags_h"]]
+    K, ref_lags = effect_grid(g)
+    dev_lags = hour_grid(g["dev_lags_h"], "dev_lags_h")
     D, S, T = len(DRUG_NODES), len(STATE_NODES), len(ref_lags)
     di, si, ti = ({n: i for i, n in enumerate(DRUG_NODES)}, {n: i for i, n in enumerate(STATE_NODES)},
                   {n: i for i, n in enumerate(ref_lags)})
@@ -88,10 +114,12 @@ def prior_matrices(eff: pd.DataFrame, cfg: dict) -> dict:
     for r in eff.itertuples(index=False):
         if r.lag_h not in ti or r.dst not in si:
             continue
-        if r.src_type == "drug" and r.src in di and 1 <= r.level <= K:
-            B[di[r.src], r.level - 1, ti[r.lag_h], si[r.dst]] = r.beta
-            Bse[di[r.src], r.level - 1, ti[r.lag_h], si[r.dst]] = r.se
+        if r.src_type == "drug" and r.src in di:
+            level = _effect_level(r.level, 1, K)
+            B[di[r.src], level - 1, ti[r.lag_h], si[r.dst]] = r.beta
+            Bse[di[r.src], level - 1, ti[r.lag_h], si[r.dst]] = r.se
         elif r.src_type == "state" and r.src in si:
+            _effect_level(r.level, 0, 0)
             A[ti[r.lag_h], si[r.dst], si[r.src]] = r.beta
             Ase[ti[r.lag_h], si[r.dst], si[r.src]] = r.se
     B_dev = np.moveaxis(interpolate_lags(np.moveaxis(B, 2, -1), ref_lags, dev_lags), -1, 2)

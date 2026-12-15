@@ -10,6 +10,8 @@ Output: prior matrices B[drug, level, lag, state] and A[lag, state_dst, state_sr
 """
 from __future__ import annotations
 
+from numbers import Real
+
 import numpy as np
 import pandas as pd
 
@@ -91,6 +93,13 @@ def interpolate_lags(values: np.ndarray, ref_lags: list, dev_lags: list) -> np.n
     return out
 
 
+def _effect_level(value, minimum, maximum):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
+            or not np.isfinite(value) or value != int(value) or not minimum <= value <= maximum):
+        raise ValueError(f"effect levels must be integral codes in [{minimum}, {maximum}]")
+    return int(value)
+
+
 def prior_matrices(eff: pd.DataFrame, cfg: dict) -> dict:
     if eff.duplicated(KEY).any():
         raise ValueError("effect rows must be unique by source type, source, level, destination and lag")
@@ -105,10 +114,12 @@ def prior_matrices(eff: pd.DataFrame, cfg: dict) -> dict:
     for r in eff.itertuples(index=False):
         if r.lag_h not in ti or r.dst not in si:
             continue
-        if r.src_type == "drug" and r.src in di and 1 <= r.level <= K:
-            B[di[r.src], r.level - 1, ti[r.lag_h], si[r.dst]] = r.beta
-            Bse[di[r.src], r.level - 1, ti[r.lag_h], si[r.dst]] = r.se
+        if r.src_type == "drug" and r.src in di:
+            level = _effect_level(r.level, 1, K)
+            B[di[r.src], level - 1, ti[r.lag_h], si[r.dst]] = r.beta
+            Bse[di[r.src], level - 1, ti[r.lag_h], si[r.dst]] = r.se
         elif r.src_type == "state" and r.src in si:
+            _effect_level(r.level, 0, 0)
             A[ti[r.lag_h], si[r.dst], si[r.src]] = r.beta
             Ase[ti[r.lag_h], si[r.dst], si[r.src]] = r.se
     B_dev = np.moveaxis(interpolate_lags(np.moveaxis(B, 2, -1), ref_lags, dev_lags), -1, 2)

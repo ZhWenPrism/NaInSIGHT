@@ -42,11 +42,28 @@ def shrink_subpopulation(eff_all: pd.DataFrame, eff_sub: pd.DataFrame) -> pd.Dat
 
 
 def convert_units(eff: pd.DataFrame, factors: dict) -> pd.DataFrame:
-    """Delta Y of state ``dst`` is expressed in development units (multiplicative unit factors)."""
+    """Express outcome effects and their uncertainty in development units."""
+    def factor_for(state):
+        raw = factors.get(state, 1.0)
+        try:
+            factor = float(raw)
+        except (TypeError, ValueError) as error:
+            raise ValueError("unit factors must be positive finite numbers") from error
+        if isinstance(raw, (bool, np.bool_)) or not np.isfinite(factor) or factor <= 0:
+            raise ValueError("unit factors must be positive finite numbers")
+        return factor
+
     out = eff.copy()
-    f = out["dst"].map(lambda s: float(factors.get(s, 1.0)))
-    for c in [c for c in out.columns if c.startswith("beta") or c.startswith("se")]:
-        out[c] = out[c] * f
+    factors_by_row = out["dst"].map(factor_for).astype(float)
+    columns = [name for name in out if name in ("beta", "se") or name.startswith(("beta_", "se_"))]
+    with np.errstate(over="ignore", invalid="ignore"):
+        for name in columns:
+            out[name] = out[name] * factors_by_row
+        if "tau2" in out:
+            out["tau2"] = out["tau2"] * factors_by_row * factors_by_row
+    for name in columns + (["tau2"] if "tau2" in out else []):
+        if (np.isfinite(eff[name]) & ~np.isfinite(out[name])).any():
+            raise ValueError("unit conversion must preserve finite effect values")
     return out
 
 

@@ -53,21 +53,47 @@ def quantile_levels(values: pd.Series, groups: pd.Series, levels: int) -> tuple[
     return out, cuts
 
 
-def _infusion_windows(inf: pd.DataFrame, step: float) -> pd.DataFrame:
-    """Split each infusion over the exposure windows it overlaps, pro-rating the amount by overlap."""
+def _infusion_windows(inf: pd.DataFrame, step: float, max_window_by_stay=None) -> pd.DataFrame:
+    """Split infusions over overlapping windows, pro-rating amounts by duration."""
+    step = float(step)
+    if not np.isfinite(step) or step <= 0:
+        raise ValueError("exposure step must be positive and finite")
     if inf.empty:
         return pd.DataFrame(columns=["icu_id", "k", "concept", "amount"])
-    k0 = np.floor(inf["t_start"].clip(lower=0).values / step).astype(int)
-    k1 = np.floor(inf["t_end"].clip(lower=0).values / step).astype(int)
-    span = np.clip(k1 - k0 + 1, 1, 200)
+    raw = inf[["t_start", "t_end", "dose_std"]].to_numpy()
+    if np.iscomplexobj(raw):
+        raise ValueError("infusion intervals and doses must be finite real values")
+    values = raw.astype(float)
+    if not np.isfinite(values).all() or np.any(values[:, 1] < values[:, 0]):
+        raise ValueError("infusion intervals and doses must be finite with end at or after start")
+    inf = inf.assign(icu_id=inf["icu_id"].astype(int))
+    with np.errstate(over="ignore", divide="ignore"):
+        first = np.floor(np.maximum(values[:, 0], 0) / step)
+        last = np.floor(np.maximum(values[:, 1], 0) / step)
+    if max_window_by_stay is not None:
+        limits = inf["icu_id"].map(max_window_by_stay).to_numpy(dtype=float)
+        known = ~np.isnan(limits)
+        if (not np.isfinite(limits[known]).all() or np.any(limits[known] < 0)
+                or np.any(limits[known] != np.floor(limits[known]))):
+            raise ValueError("infusion window limits must be non-negative integers")
+        keep = known & (first <= limits)
+        inf, values, first = inf.loc[keep], values[keep], first[keep]
+        last = np.minimum(last[keep], limits[keep])
+        if inf.empty:
+            return pd.DataFrame(columns=["icu_id", "k", "concept", "amount"])
+    if (not np.isfinite(first).all() or not np.isfinite(last).all()
+            or np.any(last >= np.iinfo(np.int64).max - 1)):
+        raise ValueError("infusion window indices exceed the supported integer range")
+    k0, k1 = first.astype(np.int64), last.astype(np.int64)
+    span = np.maximum(k1 - k0 + 1, 1)
     ridx = np.repeat(np.arange(len(inf)), span)
     kk = k0[ridx] + np.concatenate([np.arange(s) for s in span])
-    ts, te = inf["t_start"].values[ridx], inf["t_end"].values[ridx]
+    ts, te = values[ridx, 0], values[ridx, 1]
     dur = np.maximum(te - ts, 1e-6)
     overlap = np.clip(np.minimum(te, (kk + 1) * step) - np.maximum(ts, kk * step), 0, None)
     frac = np.where(te - ts > 1e-6, overlap / dur, 1.0)
-    win = pd.DataFrame({"icu_id": inf["icu_id"].values[ridx].astype(int), "k": kk,
-                        "concept": inf["concept"].values[ridx], "amount": inf["dose_std"].values[ridx] * frac})
+    win = pd.DataFrame({"icu_id": inf["icu_id"].values[ridx], "k": kk,
+                        "concept": inf["concept"].values[ridx], "amount": values[ridx, 2] * frac})
     return win[win["amount"] > 0].groupby(["icu_id", "k", "concept"], as_index=False)["amount"].sum()
 
 
@@ -88,7 +114,8 @@ def anchor_panel(stays: pd.DataFrame, labs: pd.DataFrame, drugs: pd.DataFrame, i
     d["lvl"], cuts_d = quantile_levels(d["dose_std"], d["ingredient"], K)
     d["k"] = np.floor(d["t"].values / step).astype(int)
     d["icu_id"] = d["icu_id"].astype(int)
-    win = _infusion_windows(infusions, step)
+    limits = panel.groupby("icu_id")["k"].max()
+    win = _infusion_windows(infusions, step, max_window_by_stay=limits)
     win["lvl"], cuts_i = quantile_levels(win["amount"], win["concept"], K)
     expo = pd.concat([d[["icu_id", "k", "concept", "lvl"]], win[["icu_id", "k", "concept", "lvl"]]], ignore_index=True)
     expo["concept"] = expo["concept"].astype(str)

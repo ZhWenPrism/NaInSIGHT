@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ..concepts import DRUG_NODES, STATE_NODES
+from .config import effect_grid, hour_grid
 
 KEY = ["src_type", "src", "level", "dst", "lag_h"]
 
@@ -77,9 +78,8 @@ def prior_matrices(eff: pd.DataFrame, cfg: dict) -> dict:
     if eff.duplicated(KEY).any():
         raise ValueError("effect rows must be unique by source type, source, level, destination and lag")
     g = cfg["graph"]
-    K = int(g["dose_levels"])
-    ref_lags = [int(x) for x in g["lags_h"]]
-    dev_lags = [int(x) for x in g["dev_lags_h"]]
+    K, ref_lags = effect_grid(g)
+    dev_lags = hour_grid(g["dev_lags_h"], "dev_lags_h")
     D, S, T = len(DRUG_NODES), len(STATE_NODES), len(ref_lags)
     di, si, ti = ({n: i for i, n in enumerate(DRUG_NODES)}, {n: i for i, n in enumerate(STATE_NODES)},
                   {n: i for i, n in enumerate(ref_lags)})

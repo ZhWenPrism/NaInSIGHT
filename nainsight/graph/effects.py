@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from ..concepts import DRUG_NODES, STATE_NODES
+from .config import dose_count, effect_grid
 
 LOG = logging.getLogger("nainsight.effects")
 STATE_OF_CONCEPT = {"LAB_NA": "NA", "LAB_K": "K", "LAB_CL": "CL", "LAB_GLU": "GLU", "LAB_UREA": "UREA",
@@ -33,6 +34,7 @@ STATE_OF_CONCEPT = {"LAB_NA": "NA", "LAB_K": "K", "LAB_CL": "CL", "LAB_GLU": "GL
 
 def quantile_levels(values: pd.Series, groups: pd.Series, levels: int) -> tuple[np.ndarray, dict]:
     """Within-group quantile levels 1..K; a missing dose is assigned the median level."""
+    levels = dose_count(levels)
     qs = np.linspace(0, 1, levels + 1)[1:-1]
     out = np.zeros(len(values), dtype=np.int8)
     cuts = {}
@@ -72,8 +74,8 @@ def _infusion_windows(inf: pd.DataFrame, step: float) -> pd.DataFrame:
 def anchor_panel(stays: pd.DataFrame, labs: pd.DataFrame, drugs: pd.DataFrame, infusions: pd.DataFrame,
                  urine: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, dict]:
     g = cfg["graph"]
-    step, lb, K = float(g["anchor_step_h"]), float(g["baseline_lookback_h"]), int(g["dose_levels"])
-    lags = [float(x) for x in g["lags_h"]]
+    K, lags = effect_grid(g)
+    step, lb = float(g["anchor_step_h"]), float(g["baseline_lookback_h"])
     st = stays.assign(icu_id=stays["icu_id"].astype(int), subject_id=stays["subject_id"].astype(int))
     n_k = np.maximum(np.floor((st["los_h"].values - step) / step).astype(int), 0)
     rep = np.repeat(np.arange(len(st)), n_k)
@@ -154,8 +156,7 @@ def _demean(X: np.ndarray, y: np.ndarray, groups: np.ndarray) -> tuple[np.ndarra
 
 def fit_effects(panel: pd.DataFrame, cfg: dict, stage: str, seed: int) -> pd.DataFrame:
     g = cfg["graph"]
-    K = int(g["dose_levels"])
-    lags = [int(x) for x in g["lags_h"]]
+    K, lags = effect_grid(g)
     xcols = [f"x__{d}__{lv}" for d in DRUG_NODES for lv in range(1, K + 1)]
     bcols = [f"b__{s}" for s in STATE_NODES]
     base = panel[bcols].astype(float)

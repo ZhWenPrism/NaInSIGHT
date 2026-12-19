@@ -30,7 +30,7 @@ class MechanisticProjector(nn.Module):
         self.register_buffer("A", torch.nan_to_num(A.float()))            # T S S
         self.register_buffer("scale", state_scale.float().clamp(min=1e-6))
         self.calib = nn.Parameter(torch.ones(state_scale.numel()))
-        self.lay, self.n_drug, self.K = lay, n_drug, B.shape[1]
+        self.lay, self.n_drug, self.K = dict(lay), n_drug, B.shape[1]
 
     def forward(self, node_feat: torch.Tensor) -> torch.Tensor:
         lay, D, K = self.lay, self.n_drug, self.K
@@ -55,8 +55,8 @@ class PatientConditionedGraphPriorAdapter(nn.Module):
             raise ValueError("top_k must be a positive integer or None")
         n_nodes, d_prior = prior_vectors.shape
         self.prior = nn.Parameter(prior_vectors.float().clone(), requires_grad=trainable)
-        self.register_buffer("node_type", node_type.long())
-        self.register_buffer("reliability", reliability.float())
+        self.register_buffer("node_type", node_type.detach().long().clone())
+        self.register_buffer("reliability", reliability.detach().float().clone())
         self.prior_proj = nn.Sequential(nn.Linear(d_prior, d), nn.GELU(), nn.Linear(d, d))
         self.type_emb = nn.Embedding(2, d)
         self.node_emb = nn.Embedding(n_nodes, d)

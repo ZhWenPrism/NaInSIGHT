@@ -17,6 +17,7 @@ factor (initialised at 1) is learned.
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from numbers import Integral
 
 import torch
@@ -30,7 +31,7 @@ class MechanisticProjector(nn.Module):
         self.register_buffer("A", torch.nan_to_num(A.float()))            # T S S
         self.register_buffer("scale", state_scale.float().clamp(min=1e-6))
         self.calib = nn.Parameter(torch.ones(state_scale.numel()))
-        self.lay, self.n_drug, self.K = lay, n_drug, B.shape[1]
+        self.lay, self.n_drug, self.K = dict(lay), n_drug, B.shape[1]
 
     def forward(self, node_feat: torch.Tensor) -> torch.Tensor:
         lay, D, K = self.lay, self.n_drug, self.K
@@ -39,7 +40,12 @@ class MechanisticProjector(nn.Module):
         unknown = node_feat[:, :D, d0]                                         # exposure with unknown dose
         e[..., (K + 1) // 2 - 1] = e[..., (K + 1) // 2 - 1] + unknown
         z = node_feat[:, D:, lay["z_last"]] * node_feat[:, D:, lay["measured"]]
-        delta = torch.einsum("ndk,dkts->nts", e, self.B) + torch.einsum("nm,tsm->nts", z, self.A)
+        context = (torch.autocast(node_feat.device.type, enabled=False)
+                   if node_feat.device.type in {"cpu", "cuda"} else nullcontext())
+        with context:
+            dtype = torch.promote_types(self.B.dtype, torch.float32)
+            delta = (torch.einsum("ndk,dkts->nts", e.to(dtype), self.B.to(dtype))
+                     + torch.einsum("nm,tsm->nts", z.to(dtype), self.A.to(dtype)))
         return delta * self.calib / self.scale                               # n T S (z-units)
 
 
@@ -55,8 +61,8 @@ class PatientConditionedGraphPriorAdapter(nn.Module):
             raise ValueError("top_k must be a positive integer or None")
         n_nodes, d_prior = prior_vectors.shape
         self.prior = nn.Parameter(prior_vectors.float().clone(), requires_grad=trainable)
-        self.register_buffer("node_type", node_type.long())
-        self.register_buffer("reliability", reliability.float())
+        self.register_buffer("node_type", node_type.detach().long().clone())
+        self.register_buffer("reliability", reliability.detach().float().clone())
         self.prior_proj = nn.Sequential(nn.Linear(d_prior, d), nn.GELU(), nn.Linear(d, d))
         self.type_emb = nn.Embedding(2, d)
         self.node_emb = nn.Embedding(n_nodes, d)
@@ -91,8 +97,9 @@ class PatientConditionedGraphPriorAdapter(nn.Module):
         v = self.v(u).view(n, N, self.h, self.dh).transpose(1, 2)
         logits = torch.einsum("nhd,nhjd->nhj", q, k) / math.sqrt(self.dh)
         if self.top_k is not None and self.top_k < N:
-            kth = logits.topk(self.top_k, dim=-1).values[..., -1:]
-            logits = logits.masked_fill(logits < kth, float("-inf"))
+            indices = logits.topk(self.top_k, dim=-1).indices
+            keep = torch.zeros_like(logits, dtype=torch.bool).scatter_(-1, indices, True)
+            logits = logits.masked_fill(~keep, float("-inf"))
         attn = torch.softmax(logits, dim=-1)
         ctx = self.out(torch.einsum("nhj,nhjd->nhd", self.drop(attn), v).reshape(n, -1))
         rel = (attn.mean(1) * self.reliability.unsqueeze(0)).sum(-1, keepdim=True)

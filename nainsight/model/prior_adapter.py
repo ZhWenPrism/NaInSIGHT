@@ -91,8 +91,9 @@ class PatientConditionedGraphPriorAdapter(nn.Module):
         v = self.v(u).view(n, N, self.h, self.dh).transpose(1, 2)
         logits = torch.einsum("nhd,nhjd->nhj", q, k) / math.sqrt(self.dh)
         if self.top_k is not None and self.top_k < N:
-            kth = logits.topk(self.top_k, dim=-1).values[..., -1:]
-            logits = logits.masked_fill(logits < kth, float("-inf"))
+            indices = logits.topk(self.top_k, dim=-1).indices
+            keep = torch.zeros_like(logits, dtype=torch.bool).scatter_(-1, indices, True)
+            logits = logits.masked_fill(~keep, float("-inf"))
         attn = torch.softmax(logits, dim=-1)
         ctx = self.out(torch.einsum("nhj,nhjd->nhd", self.drop(attn), v).reshape(n, -1))
         rel = (attn.mean(1) * self.reliability.unsqueeze(0)).sum(-1, keepdim=True)

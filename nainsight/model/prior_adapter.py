@@ -17,6 +17,7 @@ factor (initialised at 1) is learned.
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from numbers import Integral
 
 import torch
@@ -39,7 +40,12 @@ class MechanisticProjector(nn.Module):
         unknown = node_feat[:, :D, d0]                                         # exposure with unknown dose
         e[..., (K + 1) // 2 - 1] = e[..., (K + 1) // 2 - 1] + unknown
         z = node_feat[:, D:, lay["z_last"]] * node_feat[:, D:, lay["measured"]]
-        delta = torch.einsum("ndk,dkts->nts", e, self.B) + torch.einsum("nm,tsm->nts", z, self.A)
+        context = (torch.autocast(node_feat.device.type, enabled=False)
+                   if node_feat.device.type in {"cpu", "cuda"} else nullcontext())
+        with context:
+            dtype = torch.promote_types(self.B.dtype, torch.float32)
+            delta = (torch.einsum("ndk,dkts->nts", e.to(dtype), self.B.to(dtype))
+                     + torch.einsum("nm,tsm->nts", z.to(dtype), self.A.to(dtype)))
         return delta * self.calib / self.scale                               # n T S (z-units)
 
 

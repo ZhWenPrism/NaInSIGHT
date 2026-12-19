@@ -12,8 +12,15 @@ from sklearn.metrics import (average_precision_score, balanced_accuracy_score, b
 SEVERITY = ("normal", "mild", "moderate_severe")
 
 
+def _real_arrays(*values):
+    arrays = tuple(np.asarray(value) for value in values)
+    if any(np.iscomplexobj(array) for array in arrays):
+        raise ValueError("metric inputs must contain real values")
+    return arrays
+
+
 def binary_metrics(y: np.ndarray, p: np.ndarray) -> dict:
-    y, p = np.asarray(y), np.asarray(p)
+    y, p = _real_arrays(y, p)
     if y.ndim != 1 or y.shape != p.shape:
         raise ValueError("binary labels and probabilities must be aligned 1D arrays")
     m = np.isfinite(y) & np.isfinite(p)
@@ -41,7 +48,7 @@ def binary_metrics(y: np.ndarray, p: np.ndarray) -> dict:
 
 
 def regression_metrics(y: np.ndarray, mu: np.ndarray) -> dict:
-    y, mu = np.asarray(y, dtype=float), np.asarray(mu, dtype=float)
+    y, mu = (array.astype(float) for array in _real_arrays(y, mu))
     if y.ndim != 1 or y.shape != mu.shape:
         raise ValueError("regression targets and predictions must be aligned 1D arrays")
     m = np.isfinite(y) & np.isfinite(mu)
@@ -55,7 +62,7 @@ def regression_metrics(y: np.ndarray, mu: np.ndarray) -> dict:
 
 
 def ordinal_metrics(y: np.ndarray, P: np.ndarray, per_class: bool = False) -> dict:
-    y, P = np.asarray(y), np.asarray(P)
+    y, P = _real_arrays(y, P)
     if y.ndim != 1 or P.shape != (y.size, len(SEVERITY)):
         raise ValueError("severity scores must have one row per label and three columns")
     m = np.isfinite(y) & np.isfinite(P).all(axis=1)

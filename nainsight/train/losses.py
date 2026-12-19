@@ -45,32 +45,38 @@ class MultiTaskLoss(nn.Module):
     def forward(self, out: dict, targets: dict) -> tuple[torch.Tensor, dict]:
         dev = out["risk_logit"].device
         parts = {t: [] for t in TASKS}
+        active = {task: self.weighting == "uncertainty" or self.fixed[task] > 0 for task in TASKS}
+        zero = out["risk_logit"].new_zeros(())
         for i, h in enumerate(self.horizons):
             y = targets[f"risk_{h}"].to(dev)
             m = torch.isfinite(y)
-            if m.any():
+            if active["risk"] and m.any():
                 parts["risk"].append(F.binary_cross_entropy_with_logits(
                     out["risk_logit"][m, i], y[m], pos_weight=self.pos_weight[i]))
             y = targets[f"sev_{h}"].to(dev)
             m = torch.isfinite(y)
-            if m.any():
+            if active["severity"] and m.any():
                 cum = torch.stack([(y[m] >= 1).float(), (y[m] >= 2).float()], dim=-1)
                 parts["severity"].append(F.binary_cross_entropy_with_logits(out["sev_logits"][m, i], cum))
             y = targets[f"nadir_{h}"].to(dev)
             m = torch.isfinite(y)
-            if m.any():
+            if active["nadir"] and m.any():
                 mu, sig = out["nadir_mu"][m, i], out["nadir_sigma"][m, i]
                 parts["nadir"].append((torch.log(sig) + 0.5 * ((y[m] - mu) / sig) ** 2).mean())
-        losses = {t: torch.stack(v).mean() if v else torch.zeros((), device=dev) for t, v in parts.items()}
-        p_risk = torch.sigmoid(out["risk_logit"])
-        p_nadir = 0.5 * (1 + torch.erf((self.threshold - out["nadir_mu"]) / (out["nadir_sigma"] * math.sqrt(2.0))))
-        losses["consistency"] = ((p_risk - p_nadir) ** 2).mean()
+        losses = {t: torch.stack(v).mean() if v else zero for t, v in parts.items()}
+        losses["consistency"] = zero
+        if self.consistency_weight > 0:
+            p_risk = torch.sigmoid(out["risk_logit"])
+            p_nadir = 0.5 * (1 + torch.erf((self.threshold - out["nadir_mu"]) / (out["nadir_sigma"] * math.sqrt(2.0))))
+            losses["consistency"] = ((p_risk - p_nadir) ** 2).mean()
         if self.weighting == "uncertainty":
-            total = sum(torch.exp(-self.log_vars[j]) * losses[t] + self.log_vars[j]
-                        for j, t in enumerate(TASKS) if parts[t])
+            total = sum((torch.exp(-self.log_vars[j]) * losses[t] + self.log_vars[j]
+                         for j, t in enumerate(TASKS) if parts[t]), zero)
         else:
-            total = sum(self.fixed[t] * losses[t] for t in TASKS if parts[t])
+            total = sum((self.fixed[t] * losses[t] for t in TASKS if parts[t]), zero)
         total = total + self.consistency_weight * losses["consistency"]
+        if not total.requires_grad:
+            total = total + out["risk_logit"].reshape(-1)[:0].sum()
         return total, {k: float(v.detach()) for k, v in losses.items()}
 
 

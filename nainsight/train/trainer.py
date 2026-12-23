@@ -43,11 +43,12 @@ def to_device(batch: dict, device: torch.device) -> dict:
 
 
 def _param_groups(modules: list[torch.nn.Module], weight_decay: float) -> list[dict]:
-    decay, no_decay = [], []
+    decay, no_decay, seen = [], [], set()
     for mod in modules:
         for name, p in mod.named_parameters():
-            if not p.requires_grad:
+            if not p.requires_grad or id(p) in seen:
                 continue
+            seen.add(id(p))
             if p.ndim < 2 or any(k in name for k in ("norm", "emb", "bias", "log_vars", "g_local", "g_global",
                                                      "A_log", "dt_bias", "gap_gain", "calib", ".D", "na_default")):
                 no_decay.append(p)
@@ -104,8 +105,9 @@ class Trainer:
                 raise ValueError("training loss must be finite")
             self.opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()),
-                                          self.grad_clip, error_if_nonfinite=True)
+            parameters = list({id(p): p for p in
+                               list(self.model.parameters()) + list(self.loss_fn.parameters())}.values())
+            torch.nn.utils.clip_grad_norm_(parameters, self.grad_clip, error_if_nonfinite=True)
             self.opt.step()
             sched.step()
             parts["total"] = float(loss.detach())

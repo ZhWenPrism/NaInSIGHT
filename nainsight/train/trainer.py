@@ -18,12 +18,15 @@ from ..data.dataset import Collator, LengthBucketSampler, StayDataset
 from ..model.heads import CoherentMultiTaskHead
 from ..utils import save_checkpoint
 from .metrics import landmark_metrics, validation_score
+from .prediction import _prediction_tensor, prediction_columns, prediction_frame
 
 
 def make_loader(pack: dict, batch_size: int, shuffle: bool, seed: int, n_nodes: int) -> DataLoader:
     ds = StayDataset(pack)
     sampler = LengthBucketSampler(ds.lengths, batch_size, shuffle=shuffle, seed=seed)
-    return DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(pack, n_nodes), num_workers=0)
+    generator = torch.Generator().manual_seed(seed)
+    return DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(pack, n_nodes), num_workers=0,
+                      generator=generator)
 
 
 def to_device(batch: dict, device: torch.device) -> dict:
@@ -37,11 +40,12 @@ def to_device(batch: dict, device: torch.device) -> dict:
 
 
 def _param_groups(modules: list[torch.nn.Module], weight_decay: float) -> list[dict]:
-    decay, no_decay = [], []
+    decay, no_decay, seen = [], [], set()
     for mod in modules:
         for name, p in mod.named_parameters():
-            if not p.requires_grad:
+            if not p.requires_grad or id(p) in seen:
                 continue
+            seen.add(id(p))
             if p.ndim < 2 or any(k in name for k in ("norm", "emb", "bias", "log_vars", "g_local", "g_global",
                                                      "A_log", "dt_bias", "gap_gain", "calib", ".D", "na_default")):
                 no_decay.append(p)
@@ -98,8 +102,9 @@ class Trainer:
                 raise ValueError("training loss must be finite")
             self.opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(self.loss_fn.parameters()),
-                                          self.grad_clip, error_if_nonfinite=True)
+            parameters = list({id(p): p for p in
+                               list(self.model.parameters()) + list(self.loss_fn.parameters())}.values())
+            torch.nn.utils.clip_grad_norm_(parameters, self.grad_clip, error_if_nonfinite=True)
             self.opt.step()
             sched.step()
             parts["total"] = float(loss.detach())
@@ -116,22 +121,9 @@ class Trainer:
             b = to_device(batch, self.device)
             out = self.model(b)
             rows = batch["lmk_index"].numpy()
-            stay_row = pack["lmk_stay"][rows]
-            f = {"lmk_index": rows, "stay_id": pack["stay_id"][stay_row], "subject_id": pack["subject_id"][stay_row],
-                 "mode": np.where(pack["lmk_mode"][rows] == 1, "rolling", "baseline"), "t_lmk": pack["lmk_time"][rows]}
-            p = torch.sigmoid(out["risk_logit"]).cpu().numpy()
-            ps = CoherentMultiTaskHead.severity_probs(out["sev_logits"]).cpu().numpy()
-            mu, sig = out["nadir_mu"].cpu().numpy(), out["nadir_sigma"].cpu().numpy()
-            for i, h in enumerate(self.horizons):
-                f[f"p_risk_{h}"] = p[:, i]
-                for c in range(3):
-                    f[f"p_sev{c}_{h}"] = ps[:, i, c]
-                f[f"mu_nadir_{h}"], f[f"sigma_nadir_{h}"] = mu[:, i], sig[:, i]
-                for task in ("risk", "sev", "nadir"):
-                    f[f"y_{task}_{h}"] = pack[f"y_{task}_{h}"][rows]
-            if "knowledge_gate" in out:
-                f["knowledge_gate"] = out["knowledge_gate"].cpu().numpy()
-            frames.append(pd.DataFrame(f))
+            frames.append(prediction_frame(out, rows, pack, self.horizons))
+        if not frames:
+            return pd.DataFrame(columns=prediction_columns(self.horizons))
         return pd.concat(frames, ignore_index=True).sort_values("lmk_index").reset_index(drop=True)
 
     def fit(self, train_loader, val_loader, val_pack: dict) -> dict:

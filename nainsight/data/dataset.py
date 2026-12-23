@@ -15,6 +15,8 @@ LONG_FIELDS = {"concept", "ingredient", "modality", "route", "phase", "dose_leve
 
 def load_pack(path: str | Path) -> dict:
     with np.load(path, allow_pickle=False) as z:
+        if len(z.files) != len(set(z.files)):
+            raise ValueError("tensor pack contains duplicate array names")
         pack = {k: z[k] for k in z.files}
     validate_pack(pack)
     return pack

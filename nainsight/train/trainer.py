@@ -20,6 +20,15 @@ from ..utils import save_checkpoint
 from .metrics import landmark_metrics, validation_score
 
 
+def prediction_columns(horizons):
+    columns = ["lmk_index", "stay_id", "subject_id", "mode", "t_lmk"]
+    for h in horizons:
+        columns.extend([f"p_risk_{h}", *(f"p_sev{c}_{h}" for c in range(3)),
+                        f"mu_nadir_{h}", f"sigma_nadir_{h}",
+                        *(f"y_{task}_{h}" for task in ("risk", "sev", "nadir"))])
+    return columns
+
+
 def _prediction_tensor(value):
     return value.float() if value.dtype in (torch.float16, torch.bfloat16) else value
 
@@ -140,6 +149,8 @@ class Trainer:
             if "knowledge_gate" in out:
                 f["knowledge_gate"] = _prediction_tensor(out["knowledge_gate"]).cpu().numpy()
             frames.append(pd.DataFrame(f))
+        if not frames:
+            return pd.DataFrame(columns=prediction_columns(self.horizons))
         return pd.concat(frames, ignore_index=True).sort_values("lmk_index").reset_index(drop=True)
 
     def fit(self, train_loader, val_loader, val_pack: dict) -> dict:

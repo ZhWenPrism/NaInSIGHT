@@ -27,7 +27,9 @@ def _prediction_tensor(value):
 def make_loader(pack: dict, batch_size: int, shuffle: bool, seed: int, n_nodes: int) -> DataLoader:
     ds = StayDataset(pack)
     sampler = LengthBucketSampler(ds.lengths, batch_size, shuffle=shuffle, seed=seed)
-    return DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(pack, n_nodes), num_workers=0)
+    generator = torch.Generator().manual_seed(seed)
+    return DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(pack, n_nodes), num_workers=0,
+                      generator=generator)
 
 
 def to_device(batch: dict, device: torch.device) -> dict:

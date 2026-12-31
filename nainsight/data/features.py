@@ -141,8 +141,15 @@ class StaticPreprocessor:
         return cls(**deepcopy({key: st[key] for key in ("schema", "min_count", "stats", "columns")}))
 
 
+def _require_real(values):
+    if np.iscomplexobj(np.asarray(values)):
+        raise ValueError("preprocessing inputs must contain real values")
+    return values
+
+
 def _numeric_values(values: pd.Series) -> pd.Series:
     result = pd.to_numeric(values, errors="coerce")
+    _require_real(result)
     if result.isin([np.inf, -np.inf]).any():
         raise ValueError("numeric static values must be finite or missing")
     return result
@@ -168,9 +175,9 @@ def fit_value_scaler(labs: pd.DataFrame, vitals: pd.DataFrame, io: pd.DataFrame,
     scaler = {}
     for frame in (labs, vitals, io):
         for c, g in frame.groupby("concept", observed=True):
-            scaler[str(c)] = robust_center_scale(g["value"].astype(float))
+            scaler[str(c)] = robust_center_scale(_require_real(g["value"]).astype(float))
     for ing, g in meds.groupby("ingredient", observed=True):
-        scaler[f"dose::{ing}"] = robust_center_scale(np.log1p(g["dose_std"].astype(float)))
+        scaler[f"dose::{ing}"] = robust_center_scale(np.log1p(_require_real(g["dose_std"]).astype(float)))
     return scaler
 
 
@@ -181,7 +188,7 @@ def fit_dose_cutpoints(meds: pd.DataFrame, levels: int) -> dict:
     qs = np.linspace(0, 1, levels + 1)[1:-1]
     cuts = {}
     for ing, g in meds.groupby("ingredient", observed=True):
-        d = pd.to_numeric(g["dose_std"], errors="raise").dropna()
+        d = _require_real(pd.to_numeric(g["dose_std"], errors="raise")).dropna()
         if not np.isfinite(d).all():
             raise ValueError("dose quantiles require finite values or missing doses")
         d = d[d > 0]
@@ -192,11 +199,12 @@ def fit_dose_cutpoints(meds: pd.DataFrame, levels: int) -> dict:
 def dose_levels(meds: pd.DataFrame, cuts: dict) -> np.ndarray:
     lvl = np.zeros(len(meds), dtype=np.int8)
     ing = meds["ingredient"].astype(str).values
-    dose = meds["dose_std"].values.astype(float)
+    dose = _require_real(meds["dose_std"].values).astype(float)
     for name in np.unique(ing):
         sel = (ing == name) & np.isfinite(dose) & (dose > 0)
+        raw_cuts = _require_real(cuts.get(name, []))
         try:
-            c = np.asarray(cuts.get(name, []), dtype=float)
+            c = np.asarray(raw_cuts, dtype=float)
         except (TypeError, ValueError) as exc:
             raise ValueError("dose cut-points must be a finite increasing vector") from exc
         if (c.ndim != 1 or c.size > 126 or not np.isfinite(c).all()

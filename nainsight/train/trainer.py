@@ -18,25 +18,8 @@ from ..data.dataset import Collator, LengthBucketSampler, StayDataset
 from ..model.heads import CoherentMultiTaskHead
 from ..utils import save_checkpoint
 from .metrics import landmark_metrics, validation_score
+from .batching import make_loader, to_device
 from .prediction import _prediction_tensor, prediction_columns, prediction_frame
-
-
-def make_loader(pack: dict, batch_size: int, shuffle: bool, seed: int, n_nodes: int) -> DataLoader:
-    ds = StayDataset(pack)
-    sampler = LengthBucketSampler(ds.lengths, batch_size, shuffle=shuffle, seed=seed)
-    generator = torch.Generator().manual_seed(seed)
-    return DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(pack, n_nodes), num_workers=0,
-                      generator=generator)
-
-
-def to_device(batch: dict, device: torch.device) -> dict:
-    out = {}
-    for k, v in batch.items():
-        if isinstance(v, dict):
-            out[k] = {kk: vv.to(device) for kk, vv in v.items()}
-        else:
-            out[k] = v.to(device)
-    return out
 
 
 def _param_groups(modules: list[torch.nn.Module], weight_decay: float) -> list[dict]:

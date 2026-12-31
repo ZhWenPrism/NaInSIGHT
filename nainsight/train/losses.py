@@ -48,8 +48,16 @@ class MultiTaskLoss(nn.Module):
         if not math.isfinite(consistency_weight) or consistency_weight < 0 or not math.isfinite(threshold):
             raise ValueError("consistency_weight must be non-negative and threshold must be finite")
         self.consistency_weight = consistency_weight
-        weights = torch.as_tensor([1.0] * len(self.horizons) if pos_weight is None else pos_weight,
-                                  dtype=torch.float32).clone()
+        weight_values = [1.0] * len(self.horizons) if pos_weight is None else pos_weight
+        raw_weights = torch.as_tensor(weight_values)
+        if raw_weights.is_complex():
+            raise ValueError("pos_weight must contain real values")
+        raw_weights = torch.as_tensor(weight_values, dtype=torch.float64)
+        if not torch.isfinite(raw_weights).all() or (raw_weights < 0).any():
+            raise ValueError("pos_weight must contain real finite non-negative values")
+        weights = raw_weights.to(dtype=torch.float32).clone()
+        if ((raw_weights > 0) & (weights == 0)).any():
+            raise ValueError("pos_weight must be representable in float32")
         if weights.shape != (len(self.horizons),) or not torch.isfinite(weights).all() or (weights < 0).any():
             raise ValueError("pos_weight must contain one finite non-negative weight per horizon")
         self.register_buffer("pos_weight", weights)

@@ -4,9 +4,7 @@ AUROC over prediction modes and horizons), best-checkpoint saving and JSON-lines
 from __future__ import annotations
 
 import json
-import math
 import time
-from numbers import Integral
 from pathlib import Path
 
 import numpy as np
@@ -19,22 +17,8 @@ from ..model.heads import CoherentMultiTaskHead
 from ..utils import save_checkpoint
 from .metrics import landmark_metrics, validation_score
 from .batching import make_loader, to_device
+from .optimization import _param_groups, make_scheduler, validate_training_config
 from .prediction import _prediction_tensor, prediction_columns, prediction_frame
-
-
-def _param_groups(modules: list[torch.nn.Module], weight_decay: float) -> list[dict]:
-    decay, no_decay, seen = [], [], set()
-    for mod in modules:
-        for name, p in mod.named_parameters():
-            if not p.requires_grad or id(p) in seen:
-                continue
-            seen.add(id(p))
-            if p.ndim < 2 or any(k in name for k in ("norm", "emb", "bias", "log_vars", "g_local", "g_global",
-                                                     "A_log", "dt_bias", "gap_gain", "calib", ".D", "na_default")):
-                no_decay.append(p)
-            else:
-                decay.append(p)
-    return [{"params": decay, "weight_decay": weight_decay}, {"params": no_decay, "weight_decay": 0.0}]
 
 
 class Trainer:
@@ -42,35 +26,13 @@ class Trainer:
         self.model, self.loss_fn, self.cfg = model.to(device), loss_fn.to(device), cfg
         self.device, self.run_dir, self.log, self.horizons = device, Path(run_dir), logger, horizons
         tc = cfg["train"]
-        for name in ("epochs", "patience", "max_steps_per_epoch"):
-            value = tc.get(name)
-            if name == "max_steps_per_epoch" and value is None:
-                continue
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or value < 1:
-                raise ValueError(f"{name} must be a positive integer")
-        for name in ("lr", "weight_decay", "grad_clip", "warmup_frac"):
-            if name == "warmup_frac" and name not in tc:
-                continue
-            value = tc[name]
-            if (isinstance(value, (bool, np.bool_)) or not math.isfinite(value)
-                    or value < 0 or (name in ("lr", "grad_clip") and value == 0)
-                    or (name == "warmup_frac" and value > 1)):
-                raise ValueError(f"invalid {name}: expected a finite value in its training range")
+        validate_training_config(tc)
         self.opt = torch.optim.AdamW(_param_groups([self.model, self.loss_fn], tc["weight_decay"]), lr=tc["lr"])
         self.grad_clip = tc["grad_clip"]
         self.max_steps = tc.get("max_steps_per_epoch")
 
     def _scheduler(self, steps_per_epoch: int):
-        tc = self.cfg["train"]
-        total = max(1, steps_per_epoch * tc["epochs"])
-        warm = max(1, int(tc.get("warmup_frac", 0.05) * total))
-
-        def factor(step: int) -> float:
-            if step < warm:
-                return (step + 1) / warm
-            progress = min(1.0, (step - warm) / max(1, total - warm))
-            return 0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * progress))
-        return torch.optim.lr_scheduler.LambdaLR(self.opt, factor)
+        return make_scheduler(self.opt, self.cfg["train"], steps_per_epoch)
 
     def train_epoch(self, loader, sched) -> dict:
         self.model.train(); self.loss_fn.train()

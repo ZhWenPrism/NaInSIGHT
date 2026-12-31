@@ -10,6 +10,9 @@ Structural constraints built into the parameterisation (H = horizons, nested win
 """
 from __future__ import annotations
 
+import math
+from numbers import Integral, Real
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -18,7 +21,15 @@ import torch.nn.functional as F
 class CoherentMultiTaskHead(nn.Module):
     def __init__(self, d_in: int, hidden: int, n_horizons: int, dropout: float, sigma_floor: float = 0.5):
         super().__init__()
-        self.H, self.sigma_floor = n_horizons, sigma_floor
+        if isinstance(n_horizons, bool) or not isinstance(n_horizons, Integral) or n_horizons < 1:
+            raise ValueError("n_horizons must be a positive integer")
+        if (isinstance(sigma_floor, bool) or not isinstance(sigma_floor, Real)
+                or not math.isfinite(sigma_floor) or sigma_floor <= 0):
+            raise ValueError("sigma_floor must be finite and positive")
+        effective = torch.as_tensor(float(sigma_floor), dtype=torch.get_default_dtype())
+        if not torch.isfinite(effective) or effective <= 0:
+            raise ValueError("sigma_floor must be representable in the model dtype")
+        self.H, self.sigma_floor = int(n_horizons), float(sigma_floor)
         self.trunk = nn.Sequential(nn.Linear(d_in, hidden), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden, hidden), nn.GELU())
         self.risk_base = nn.Linear(hidden, 1)
         self.risk_inc = nn.Linear(hidden, max(n_horizons - 1, 1))

@@ -635,7 +635,7 @@ The code is available at https://github.com/ZhWenPrism/NaInSIGHT.
 | Laboratory results, vital signs and fluid balance | `nainsight/data/events.py` (`extract_labs`, `extract_vitals`, `extract_io`); `nainsight/concepts.py` |
 | Medication administrations and dose normalisation | `nainsight/data/events.py` (`extract_medications`); `nainsight/data/dosing.py` (`normalise_doses`) |
 | Landmarks and outcomes | `nainsight/data/landmarks.py` (`build_landmarks`, `preop_hyponatraemia`) |
-| Static predictors, standardisation and encoding | `nainsight/data/registry.py`; `nainsight/data/features.py` (`preop_summaries`, `StaticPreprocessor`, `fit_value_scaler`, `fit_dose_cutpoints`) |
+| Static predictors, standardisation and encoding | `nainsight/data/registry.py`; `nainsight/data/features.py` (`preop_summaries`, `fit_dose_cutpoints`); `nainsight/data/static.py` (`StaticPreprocessor`); `nainsight/data/scaling.py` (`fit_value_scaler`) |
 | Event tokens and knowledge-graph exposure profile | `nainsight/data/tokenizer.py` (`ClinicalEventTokenizer`) |
 | Reference population and anchor design | `nainsight/graph/reference.py`; `nainsight/graph/effects.py` (`anchor_panel`) |
 | Effect estimation | `nainsight/graph/effects.py` (`fit_effects`) |
@@ -648,7 +648,7 @@ The code is available at https://github.com/ZhWenPrism/NaInSIGHT.
 | Causal multi-resolution interaction | `nainsight/model/interaction.py`; `nainsight/model/backbone.py` |
 | Patient-conditioned graph-prior adapter | `nainsight/model/prior_adapter.py` |
 | Fusion and coherent multi-task output | `nainsight/model/nainsight.py`; `nainsight/model/heads.py` |
-| Model training | `nainsight/train/losses.py`; `nainsight/train/trainer.py` |
+| Model training | `nainsight/train/losses.py`; `nainsight/train/trainer.py`; `nainsight/train/batching.py`; `nainsight/train/optimization.py` |
 | Evaluation and statistical analysis | `nainsight/train/metrics.py`; `nainsight/train/bootstrap.py`; `scripts/evaluate.py` |
 | Parameters | `configs/nainsight.yaml` |
 

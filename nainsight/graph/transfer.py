@@ -71,6 +71,8 @@ def convert_units(eff: pd.DataFrame, factors: dict) -> pd.DataFrame:
 
 def interpolate_lags(values: np.ndarray, ref_lags: list, dev_lags: list) -> np.ndarray:
     """values[..., T_ref] -> [..., T_dev]; NaN cells are interpolated from finite neighbours."""
+    if any(np.iscomplexobj(value) for value in (values, ref_lags, dev_lags)):
+        raise ValueError("lag interpolation inputs must contain real values")
     ref = np.asarray(ref_lags, dtype=float)
     if ref.ndim != 1 or not ref.size or not np.isfinite(ref).all() or (np.diff(ref) <= 0).any():
         raise ValueError("ref_lags must be finite, non-empty and strictly increasing")

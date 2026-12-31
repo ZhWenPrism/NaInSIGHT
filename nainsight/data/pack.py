@@ -86,7 +86,13 @@ def validate_pack(pack: dict) -> None:
         values = array(name)
         if values.ndim < 1 or values.shape[0] != positions.size:
             raise ValueError(f"{name} must align with lmk_pos")
-        if not name.startswith("y_"):
+        if name.startswith("y_"):
+            if values.ndim != 1 or values.dtype.kind not in "biuf" or np.isinf(values).any():
+                raise ValueError(f"{name} must be a real target vector with finite values or NaN")
+            allowed = (0, 1) if name.startswith("y_risk_") else (0, 1, 2) if name.startswith("y_sev_") else None
+            if allowed is not None and not np.isin(values[np.isfinite(values)], allowed).all():
+                raise ValueError(f"{name} contains invalid class IDs")
+        else:
             finite(name, values)
         if name == "lmk_mode" and (values.ndim != 1 or not np.isin(values, (0, 1)).all()):
             raise ValueError("lmk_mode must be a vector of baseline (0) or rolling (1) codes")

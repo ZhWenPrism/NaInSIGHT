@@ -10,11 +10,24 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 TASKS = ("risk", "severity", "nadir")
+
+
+def _target_values(values, count, task):
+    if (not isinstance(values, torch.Tensor) or values.is_complex()
+            or tuple(values.shape) != (count,) or torch.isinf(values).any()):
+        raise ValueError(f"{task}: targets must be aligned real values or NaN")
+    observed = values[torch.isfinite(values)]
+    if task in {"risk", "severity"}:
+        maximum = 1 if task == "risk" else 2
+        if ((observed < 0) | (observed > maximum) | (observed != observed.long())).any():
+            raise ValueError(f"{task}: targets must be integer class IDs in [0, {maximum}] or NaN")
+    return values
 
 
 class MultiTaskLoss(nn.Module):
@@ -35,8 +48,16 @@ class MultiTaskLoss(nn.Module):
         if not math.isfinite(consistency_weight) or consistency_weight < 0 or not math.isfinite(threshold):
             raise ValueError("consistency_weight must be non-negative and threshold must be finite")
         self.consistency_weight = consistency_weight
-        weights = torch.as_tensor([1.0] * len(self.horizons) if pos_weight is None else pos_weight,
-                                  dtype=torch.float32).clone()
+        weight_values = [1.0] * len(self.horizons) if pos_weight is None else pos_weight
+        raw_weights = torch.as_tensor(weight_values)
+        if raw_weights.is_complex():
+            raise ValueError("pos_weight must contain real values")
+        raw_weights = torch.as_tensor(weight_values, dtype=torch.float64)
+        if not torch.isfinite(raw_weights).all() or (raw_weights < 0).any():
+            raise ValueError("pos_weight must contain real finite non-negative values")
+        weights = raw_weights.to(dtype=torch.float32).clone()
+        if ((raw_weights > 0) & (weights == 0)).any():
+            raise ValueError("pos_weight must be representable in float32")
         if weights.shape != (len(self.horizons),) or not torch.isfinite(weights).all() or (weights < 0).any():
             raise ValueError("pos_weight must contain one finite non-negative weight per horizon")
         self.register_buffer("pos_weight", weights)
@@ -49,16 +70,22 @@ class MultiTaskLoss(nn.Module):
         zero = out["risk_logit"].new_zeros(())
         for i, h in enumerate(self.horizons):
             y = targets[f"risk_{h}"].to(dev)
+            if active["risk"]:
+                y = _target_values(y, out["risk_logit"].shape[0], "risk")
             m = torch.isfinite(y)
             if active["risk"] and m.any():
                 parts["risk"].append(F.binary_cross_entropy_with_logits(
                     out["risk_logit"][m, i], y[m], pos_weight=self.pos_weight[i]))
             y = targets[f"sev_{h}"].to(dev)
+            if active["severity"]:
+                y = _target_values(y, out["risk_logit"].shape[0], "severity")
             m = torch.isfinite(y)
             if active["severity"] and m.any():
                 cum = torch.stack([(y[m] >= 1).float(), (y[m] >= 2).float()], dim=-1)
                 parts["severity"].append(F.binary_cross_entropy_with_logits(out["sev_logits"][m, i], cum))
             y = targets[f"nadir_{h}"].to(dev)
+            if active["nadir"]:
+                y = _target_values(y, out["risk_logit"].shape[0], "nadir")
             m = torch.isfinite(y)
             if active["nadir"] and m.any():
                 mu, sig = out["nadir_mu"][m, i], out["nadir_sigma"][m, i]
@@ -85,8 +112,11 @@ def positive_weights(pack: dict, horizons: list[int], mode: str) -> list[float]:
         raise ValueError("positive class weighting must be none, balanced, or balanced_sqrt")
     out = []
     for h in horizons:
-        y = pack[f"y_risk_{h}"]
-        y = y[(y == 0) | (y == 1)]
+        y = np.asarray(pack[f"y_risk_{h}"])
+        if (y.ndim != 1 or y.dtype.kind not in "biuf" or np.isinf(y).any()
+                or not np.isin(y[np.isfinite(y)], (0, 1)).all()):
+            raise ValueError("risk targets must contain 0/1 class IDs or NaN")
+        y = y[np.isfinite(y)]
         pos, neg = float((y == 1).sum()), float((y == 0).sum())
         ratio = neg / max(pos, 1.0)
         out.append(1.0 if mode == "none" else (ratio if mode == "balanced" else math.sqrt(ratio)))
